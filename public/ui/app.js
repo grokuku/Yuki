@@ -2973,11 +2973,20 @@ if (els.emptyNew) {
   });
 }
 if (els.ttsToggle) els.ttsToggle.addEventListener("click", onTtsToggleClick);
+// Comportement clavier (uniformisé avec Blobby et Pi-Web, règle de référence :
+// brique holaf `HolafChatComposer.resolveSubmitKey`) :
+//   Entrée            → envoyer
+//   Maj+Entrée        → retour à la ligne (défaut du textarea, non intercepté)
+//   Ctrl/Méta+Entrée  → envoyer (commodité)
+//   composition IME   → JAMAIS d'envoi (la touche valide la composition ;
+//                       certains moteurs rapportent keyCode 229 sans
+//                       `isComposing`, d'où les deux gardes)
 els.input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    sendMessage();
-  }
+  if (event.key !== "Enter") return;
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.shiftKey) return;
+  event.preventDefault();
+  sendMessage();
 });
 els.input.addEventListener("input", () => {
   els.input.style.height = "auto";
