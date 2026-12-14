@@ -23,11 +23,13 @@ import {
   type AgentSession,
   type AgentSessionRuntime,
   type InlineExtension,
+  type SessionEntry,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 
 import {
   isSyntheticOrigin,
+  isSyntheticUserText,
   ORIGIN_RECAP,
   SYNTHETIC_USER_PREFIXES,
 } from "./synthetic.js";
@@ -351,6 +353,69 @@ function dropTrailingUserTurn(record: SessionRecord): void {
       return;
     }
   }
+}
+
+/**
+ * REMONTE la feuille de la session d'UN CRAN, juste AVANT l'entrée `entryId`.
+ *
+ * ⚠️ POURQUOI CE CHEMIN EXISTE : `navigateTree(targetId)` est un NO-OP quand
+ * `targetId` est DÉJÀ la feuille (`agent-session.js`, retour anticipé :
+ * `{cancelled:false}` sans déplacer la feuille ni reconstruire l'agent). Or
+ * c'est EXACTEMENT la situation d'un tour REJETÉ : le SDK persiste le message
+ * utilisateur (`message_start`/`message_end`) AVANT la boucle d'outils, donc un
+ * échec sans aucune réponse assistant laisse la feuille SUR le message
+ * utilisateur. La relance rejouait alors le prompt comme ENFANT de ce même
+ * message : DEUX entrées `user` pour un seul message envoyé (visibles à la
+ * reconnexion), alors que le miroir n'en montrait qu'une.
+ *
+ * Le remède reproduit EXACTEMENT ce que fait `navigateTree` pour un message
+ * utilisateur (feuille = son `parentId`, puis reconstruction de l'état de
+ * l'agent depuis la branche), avec l'API PUBLIQUE de la session — pas d'accès à
+ * un état interne du SDK.
+ *
+ * @returns le nouvel identifiant de feuille (`null` = avant tout message)
+ */
+function rewindLeafBeforeEntry(
+  session: AgentSession,
+  entryId: string,
+  context: { sessionId: string },
+): string | null {
+  const manager = session.sessionManager;
+  const entry = manager.getEntry(entryId);
+  if (!entry) {
+    throw new PiHostError(
+      "PI_SESSION_ERROR",
+      "Le message à relancer n'existe plus dans la session : rien n'a été rejoué.",
+      context,
+    );
+  }
+  const parentId = entry.parentId ?? null;
+  if (parentId === null) manager.resetLeaf();
+  else manager.branch(parentId);
+  // ⚠️ MÊME reconstruction que `navigateTree` : sans elle, l'état de l'agent
+  // garderait le message rejeté en contexte et le prompt rejoué s'ajouterait
+  // DERRIÈRE lui (le modèle verrait deux fois le message).
+  session.agent.state.messages = manager.buildSessionContext().messages;
+  return parentId;
+}
+
+/**
+ * Nombre de messages UTILISATEUR de la BRANCHE active d'une session.
+ *
+ * ⚠️ Les prompts SYNTHÉTIQUES (report de job, récapitulatif, résultat de
+ * commande) sont EXCLUS : ils sont dans la branche mais jamais dans le miroir du
+ * transcript (aucune bulle utilisateur), les compter fausserait la comparaison.
+ */
+function countBranchUserMessages(branch: readonly SessionEntry[]): number {
+  let count = 0;
+  for (const entry of branch) {
+    if (entry.type !== "message") continue;
+    const message = entry.message as RawAgentMessage | undefined;
+    if (!message || message.role !== "user") continue;
+    if (isSyntheticUserText(contentTextFromMessage(message))) continue;
+    count += 1;
+  }
+  return count;
 }
 
 /**
@@ -2662,9 +2727,19 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
      * rejoue avec le MÊME texte STOCKÉ (donc ses blocs `<fichiers>`/`<sources>`)
      * et les MÊMES images. L'historique relu ne contient qu'UNE copie du message.
      *
+     * ⚠️ DEUX CAS PARTICULIERS, tous deux FATALS à l'alignement JSONL ↔ miroir :
+     *   - `navigateTree` est un NO-OP quand la feuille est DÉJÀ le message visé,
+     *     ce qui est la situation d'un prompt REJETÉ sans aucune réponse assistant
+     *     (le SDK persiste le message utilisateur avant la boucle d'outils). La
+     *     feuille est alors remontée d'un cran EXPLICITEMENT (`rewindLeafBeforeEntry`)
+     *     — sinon le JSONL gardait deux entrées `user` pour un seul message ;
+     *   - un prompt SYNTHÉTIQUE (report de job, récapitulatif, résultat de
+     *     commande) n'est PAS une parole de l'utilisateur : il n'est pas
+     *     relançable (sinon il produisait une bulle utilisateur parasite).
+     *
      * Gardes : tour au repos (sinon la relance serait une injection), message
-     * utilisateur retrouvable, texte non vide. Tout refus est une `PiHostError`
-     * (le gateway le dit au client : jamais un clic sans effet).
+     * utilisateur retrouvable et non synthétique, texte non vide. Tout refus est
+     * une `PiHostError` (le gateway le dit au client : jamais un clic sans effet).
      */
     async retryLastTurn(sessionId: string, opts?: SendOptions): Promise<RunHandle> {
       if (!ready) {
@@ -2687,6 +2762,15 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       }
       // ⚠️ Un tour EN COURS ne se relance pas : le message serait injecté dans le
       // tour en cours (consigne) au lieu de le remplacer.
+      // LIMITE CONNUE (non corrigée, volontairement) : entre l'événement
+      // `agent_settled` du SDK (fin du `finally` de `_runAgentPrompt`) et
+      // `finalizeRun` (qui vide `currentRun`), il existe une fenêtre d'un tick où
+      // la session du SDK est DÉJÀ au repos alors que `currentRun` est encore
+      // posé : la relance est refusée là où `navigateTree` passerait. Élargir la
+      // garde est PIRE qu'inutile : si le retry démarrait pendant cette fenêtre,
+      // le `finalizeRun` du run précédent (qui s'exécute après la résolution de
+      // `session.prompt`) viendrait vider `currentRun` du run RELANCÉ (état
+      // corrompu). Mieux vaut un refus bref et honnête.
       if (record.currentRun) {
         throw new PiHostError(
           "PI_PROMPT_REJECTED",
@@ -2694,7 +2778,8 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
           { sessionId },
         );
       }
-      const branch = record.session.sessionManager.getBranch();
+      const manager = record.session.sessionManager;
+      const branch = manager.getBranch();
       let cible: { id: string; message: RawAgentMessage } | undefined;
       for (let index = branch.length - 1; index >= 0; index -= 1) {
         const entry = branch[index];
@@ -2724,6 +2809,27 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
           { sessionId },
         );
       }
+      // ⚠️ UN PROMPT SYNTHÉTIQUE N'EST PAS RELANÇABLE : un report de job, un
+      // récapitulatif ou un résultat de commande n'est pas une parole de
+      // l'utilisateur (aucune bulle). Le relancer créait EXACTEMENT le bug
+      // jumeau : une bulle « RAPPORT DE JOB… » visible, horodatée à la relance
+      // (donc un texte différent du message d'origine). On refuse, proprement.
+      if (isSyntheticUserText(texteStocke)) {
+        throw new PiHostError(
+          "PI_PROMPT_REJECTED",
+          "Le dernier message est un prompt système (rapport de job, récapitulatif) : il ne se relance pas.",
+          { sessionId },
+        );
+      }
+      // Même règle pour une origine synthétique DÉCLARÉE par l'appelant : un
+      // prompt synthétique ne se rejoue jamais, donc on ne l'accepte pas ici.
+      if (isSyntheticOrigin(opts?.origin)) {
+        throw new PiHostError(
+          "PI_PROMPT_REJECTED",
+          "Un prompt synthétique ne se relance pas.",
+          { sessionId },
+        );
+      }
       const images = imagesOfMessage(messageCible);
       const run = makeRunItem(
         newRunId(),
@@ -2736,19 +2842,40 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
         {
           ...(opts?.timezone !== undefined ? { timezone: opts.timezone } : {}),
           ...(images !== undefined ? { images } : {}),
+          // ⚠️ L'ORIGINE EST REPRISE TELLE QUELLE : `makeRunItem` construit le
+          // run qui alimente le miroir (`startRun` ne pousse de bulle que si
+          // l'origine n'est pas synthétique) et la trame `run_started`
+          // (`userText` retiré pour une origine synthétique). La perdre ici
+          // faisait fabriquer une bulle utilisateur parasite.
+          ...(opts?.origin !== undefined ? { origin: opts.origin } : {}),
         },
       );
       run.instrumentation.markStage(PHASE.sendReceived);
       // ⚠️ REWIND AVANT toute écriture : si le SDK refuse (flux encore vivant,
       // entrée introuvable), on n'a RIEN modifié — aucun état à réparer.
+      const leafAvant = manager.getLeafId();
       try {
-        const navigation = await record.session.navigateTree(cible.id ?? "");
+        const navigation = await record.session.navigateTree(cible.id);
         if (navigation.cancelled) {
           throw new PiHostError(
             "PI_ABORTED",
             "La relance a été annulée : rien n'a été rejoué.",
             { sessionId, runId: run.runId },
           );
+        }
+        // ⚠️ NO-OP DU SDK : quand la feuille EST DÉJÀ le message visé (tour
+        // rejeté sans la moindre réponse assistant — le cas le plus fréquent),
+        // `navigateTree` retourne `{cancelled:false}` SANS RIEN DÉPLACER. On
+        // remonte donc d'un cran nous-mêmes, avant de rejouer quoi que ce soit :
+        // sans cela, le prompt rejoué devenait un ENFANT du message rejeté et le
+        // JSONL gardait DEUX entrées `user` pour un seul message envoyé.
+        if (manager.getLeafId() === leafAvant) {
+          rewindLeafBeforeEntry(record.session, cible.id, { sessionId });
+          logger.debug("pi.retry.navigate.noop", {
+            session_id: record.sessionId,
+            run_id: run.runId,
+            entry_id: cible.id,
+          });
         }
       } catch (error) {
         if (error instanceof PiHostError) throw error;
@@ -2758,6 +2885,24 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       // n'existe plus. `startRun` réécrit l'entrée utilisateur juste après, à la
       // MÊME place — donc aucun doublon, ni en direct ni au rechargement.
       dropTrailingUserTurn(record);
+      // ⚠️ ASSERTION DE COHÉRENCE JSONL ↔ MIROIR : à cet instant précis (après le
+      // retour en arrière, avant le rejeu) le MIROIR et la branche doivent
+      // compter le MÊME nombre de messages utilisateur. Une divergence signale un
+      // bug de synchronisation : on le DIT (jamais continuer muet), sans refuser
+      // la relance — un miroir déjà désaligné pour une autre raison (reprise,
+      // compaction) ne doit pas bloquer le bouton « Réessayer ».
+      const branchUsers = countBranchUserMessages(manager.getBranch());
+      const mirrorUsers = record.transcript.filter(
+        (entry) => entry.role === "user",
+      ).length;
+      if (branchUsers !== mirrorUsers) {
+        logger.warn("pi.retry.transcript.desync", {
+          session_id: record.sessionId,
+          run_id: run.runId,
+          branch_users: branchUsers,
+          mirror_users: mirrorUsers,
+        });
+      }
       void startRun(record, run);
       return { runId: run.runId, sessionId: record.sessionId, queued: false };
     },

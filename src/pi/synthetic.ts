@@ -74,3 +74,21 @@ export const SYNTHETIC_ORIGINS: readonly string[] = [
 export function isSyntheticOrigin(origin: string | undefined): boolean {
   return origin !== undefined && SYNTHETIC_ORIGINS.includes(origin);
 }
+
+/**
+ * `true` si le TEXTE d'un message utilisateur PERSISTÉ est un prompt
+ * synthétique.
+ *
+ * ⚠️ C'est le SEUL moyen de le savoir après coup : l'origine (`job_report`,
+ * `recap`, …) n'est pas écrite dans le JSONL de session, seul le PRÉFIXE du
+ * texte l'est (un prompt synthétique n'est jamais horodaté). Même prédicat que
+ * la restauration du transcript et l'extraction de mémoire.
+ */
+export function isSyntheticUserText(
+  text: string,
+  prefixes: readonly string[] = SYNTHETIC_USER_PREFIXES,
+): boolean {
+  return prefixes.some(
+    (prefix) => prefix.length > 0 && text.startsWith(prefix),
+  );
+}
