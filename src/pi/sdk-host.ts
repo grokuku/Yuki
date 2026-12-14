@@ -336,6 +336,24 @@ function newRunId(): string {
 }
 
 /**
+ * Retire du MIROIR du transcript tout ce qui suit le dernier message UTILISATEUR,
+ * ce dernier compris.
+ *
+ * ⚠️ Utilisé par la RELANCE, APRÈS le retour en arrière de la session : le miroir
+ * doit raconter la MÊME chose que la branche du SDK (le tour raté n'existe plus),
+ * sinon un snapshot ou un rechargement afficherait deux fois le message relancé.
+ * Le tour rejoué réécrit l'entrée utilisateur immédiatement après.
+ */
+function dropTrailingUserTurn(record: SessionRecord): void {
+  for (let index = record.transcript.length - 1; index >= 0; index -= 1) {
+    if (record.transcript[index]?.role === "user") {
+      record.transcript.splice(index, record.transcript.length - index);
+      return;
+    }
+  }
+}
+
+/**
  * Cause BRUTE d'une erreur, assainie (jamais de clé/token) et non vide, ou
  * `undefined`. Utilisée pour journaliser le motif réel d'un rejet de prompt.
  */
@@ -367,6 +385,32 @@ function sdkImages(
     data: image.data,
     mimeType: image.mimeType,
   }));
+}
+
+/**
+ * Images PORTÉES par un message persisté (parties `image` de son contenu).
+ *
+ * ⚠️ Sert à la RELANCE : rejouer un message sans ses images ferait répondre le
+ * modèle à un message différent de celui que l'utilisateur avait envoyé. Aucune
+ * image inventée : on reprend les parties réellement stockées.
+ *
+ * @returns `undefined` quand le message n'en porte aucune (aucune option posée)
+ */
+function imagesOfMessage(
+  message: RawAgentMessage,
+): Array<{ data: string; mimeType: string }> | undefined {
+  const content = message.content;
+  if (!Array.isArray(content)) return undefined;
+  const images: Array<{ data: string; mimeType: string }> = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const record = block as Record<string, unknown>;
+    if (record.type !== "image") continue;
+    if (typeof record.data !== "string" || record.data === "") continue;
+    if (typeof record.mimeType !== "string" || record.mimeType === "") continue;
+    images.push({ data: record.data, mimeType: record.mimeType });
+  }
+  return images.length > 0 ? images : undefined;
 }
 
 function makeRunItem(
@@ -2598,6 +2642,124 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       }
       void startRun(record, run);
       return { runId, sessionId: record.sessionId, queued: false };
+    },
+
+    /**
+     * RELANCE du dernier message UTILISATEUR (bouton « Réessayer » de la carte
+     * d'erreur du fil).
+     *
+     * ⚠️ CE N'EST PAS `send` AVEC LE MÊME TEXTE, et c'est tout l'intérêt :
+     *   - `send` pousse une NOUVELLE entrée utilisateur dans le transcript ET
+     *     dans le JSONL de session (donc le message apparaîtrait DEUX fois après
+     *     reconnexion, et deux fois dans le contexte du modèle) ;
+     *   - pendant un tour, `send` est en plus INJECTÉ comme consigne (steer) : ce
+     *     n'est plus une relance du tout.
+     *
+     * Le chemin retenu utilise l'API PUBLIQUE du SDK (`navigateTree`) qui fait
+     * exactement « revenir avant ce message » : la feuille de la session repasse
+     * AVANT le dernier message utilisateur et l'état de l'agent est reconstruit
+     * depuis la branche — le tour raté disparaît (message compris), puis on le
+     * rejoue avec le MÊME texte STOCKÉ (donc ses blocs `<fichiers>`/`<sources>`)
+     * et les MÊMES images. L'historique relu ne contient qu'UNE copie du message.
+     *
+     * Gardes : tour au repos (sinon la relance serait une injection), message
+     * utilisateur retrouvable, texte non vide. Tout refus est une `PiHostError`
+     * (le gateway le dit au client : jamais un clic sans effet).
+     */
+    async retryLastTurn(sessionId: string, opts?: SendOptions): Promise<RunHandle> {
+      if (!ready) {
+        throw new PiHostError(
+          "PI_NOT_READY",
+          "Le host Pi n'est pas prêt : impossible de relancer.",
+          { sessionId },
+        );
+      }
+      if (!llmAvailable()) {
+        throw new PiHostError(
+          "LLM_UNAVAILABLE",
+          "Aucun LLM léger configuré : la relance est impossible.",
+          { sessionId },
+        );
+      }
+      const record = recordFor(sessionId);
+      if (!record || record.sessionId !== sessionId) {
+        throw new PiHostError("PI_SESSION_ERROR", "Session inconnue.", { sessionId });
+      }
+      // ⚠️ Un tour EN COURS ne se relance pas : le message serait injecté dans le
+      // tour en cours (consigne) au lieu de le remplacer.
+      if (record.currentRun) {
+        throw new PiHostError(
+          "PI_PROMPT_REJECTED",
+          "Un tour est déjà en cours : la relance partira dès qu'il sera terminé.",
+          { sessionId },
+        );
+      }
+      const branch = record.session.sessionManager.getBranch();
+      let cible: { id: string; message: RawAgentMessage } | undefined;
+      for (let index = branch.length - 1; index >= 0; index -= 1) {
+        const entry = branch[index];
+        if (!entry || entry.type !== "message") continue;
+        const message = entry.message as RawAgentMessage | undefined;
+        if (message && message.role === "user") {
+          cible = { id: entry.id, message };
+          break;
+        }
+      }
+      if (!cible) {
+        throw new PiHostError(
+          "PI_PROMPT_REJECTED",
+          "Aucun message à relancer dans cette conversation.",
+          { sessionId },
+        );
+      }
+      const messageCible = cible.message;
+      // Texte STOCKÉ du message (préfixe `[horodatage]` compris) : on le rejoue
+      // TEL QUEL — c'est exactement ce que le modèle avait lu (fichiers et
+      // sources y sont, et ils ne sont donc pas perdus).
+      const texteStocke = contentTextFromMessage(messageCible);
+      if (texteStocke.trim() === "") {
+        throw new PiHostError(
+          "PI_PROMPT_REJECTED",
+          "Le dernier message ne porte aucun texte à relancer.",
+          { sessionId },
+        );
+      }
+      const images = imagesOfMessage(messageCible);
+      const run = makeRunItem(
+        newRunId(),
+        // `makeRunItem` repose le préfixe d'horodatage : on lui rend le texte
+        // SANS celui d'origine (sinon deux repères pour un même message).
+        stripTimestampPrefix(texteStocke),
+        record.sessionId,
+        logger,
+        emitEvent,
+        {
+          ...(opts?.timezone !== undefined ? { timezone: opts.timezone } : {}),
+          ...(images !== undefined ? { images } : {}),
+        },
+      );
+      run.instrumentation.markStage(PHASE.sendReceived);
+      // ⚠️ REWIND AVANT toute écriture : si le SDK refuse (flux encore vivant,
+      // entrée introuvable), on n'a RIEN modifié — aucun état à réparer.
+      try {
+        const navigation = await record.session.navigateTree(cible.id ?? "");
+        if (navigation.cancelled) {
+          throw new PiHostError(
+            "PI_ABORTED",
+            "La relance a été annulée : rien n'a été rejoué.",
+            { sessionId, runId: run.runId },
+          );
+        }
+      } catch (error) {
+        if (error instanceof PiHostError) throw error;
+        throw toPiHostError(error, { sessionId, runId: run.runId, logger });
+      }
+      // Le miroir du transcript suit la branche : le tour raté (message compris)
+      // n'existe plus. `startRun` réécrit l'entrée utilisateur juste après, à la
+      // MÊME place — donc aucun doublon, ni en direct ni au rechargement.
+      dropTrailingUserTurn(record);
+      void startRun(record, run);
+      return { runId: run.runId, sessionId: record.sessionId, queued: false };
     },
 
     /**

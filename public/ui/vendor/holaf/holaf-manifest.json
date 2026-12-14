@@ -3,5 +3,6 @@
   "modal": "0.7.0",
   "tokens": "0.6.0",
   "icons": "0.1.6",
-  "toolchip": "0.2.0"
+  "toolchip": "0.2.0",
+  "error": "0.1.0"
 }

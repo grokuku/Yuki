@@ -43,6 +43,18 @@ export interface PiHost {
 
   /** Accepte un message et renvoie une poignée immédiate. */
   send(sessionId: string, text: string, opts?: SendOptions): RunHandle;
+  /**
+   * RELANCE le dernier message UTILISATEUR d'une conversation (bouton
+   * « Réessayer »).
+   *
+   * ⚠️ CE N'EST PAS `send` AVEC LE MÊME TEXTE : la session est d'abord remise
+   * AVANT ce message (le tour raté disparaît de l'historique persisté), puis il
+   * est rejoué — sans quoi le message apparaîtrait DEUX fois après reconnexion.
+   * Refuse (`PiHostError`) si un tour est en cours ou si aucun message
+   * utilisateur n'est retrouvable. Optionnel pour rester rétro-compatible avec
+   * les doubles de test : sans lui, la relance est refusée explicitement.
+   */
+  retryLastTurn?(sessionId: string, opts?: SendOptions): Promise<RunHandle>;
   /** Interrompt le run en vol (ou un run précis) et vide la file. Idempotent. */
   abort(sessionId: string, runId?: string): Promise<void>;
 

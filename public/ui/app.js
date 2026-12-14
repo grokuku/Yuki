@@ -47,6 +47,7 @@ import { MOBILE_MEDIA_QUERY, initMobileNav } from "./mobile-nav.js";
 import { createScreenshotBlocks, formatBytes } from "./screenshot-block.js";
 import { createAckBlocks } from "./ack-block.js";
 import { createToolChips } from "./tool-chip.js";
+import { createErrorCards } from "./error-card.js";
 import { createImageBlocks } from "./image-block.js";
 import { createImageLightbox } from "./lightbox.js";
 import {
@@ -158,6 +159,13 @@ let resumePending = false;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
 let clientMsgCounter = 0;
+/**
+ * ÉTAT COURANT du fil, tel que les contrôles qui n'ont pas de trame à eux en ont
+ * besoin (la carte d'erreur : une relance n'a de sens que tour au repos et
+ * connecté). Tenu par `setSessionState` / `setConnection`, seuls funnels d'écriture.
+ */
+let etatSession = "idle";
+let enLigne = false;
 
 /* ─── Notifications (PWA + Web Push) ──────────────────────────────────────
  * Le service worker est enregistré dès l'ouverture (l'interface devient
@@ -934,6 +942,24 @@ const ackBlocks = createAckBlocks({ container: els.conversation });
  * qu'au PREMIER dépliage. */
 const toolChips = createToolChips({ container: els.conversation });
 
+/* ─── CARTE D'ERREUR TYPÉE dans le fil (brique holaf `chaterror`) ──────────
+ * Un échec de tour n'est plus une phrase générique : il dit sa NATURE (silence
+ * du modèle, coupure réseau, statut HTTP, abandon) et propose « Réessayer »
+ * quand cela a un sens.
+ *
+ * ⚠️ UNE seule carte ACTIVE à la fois : une relance rejoue le DERNIER message
+ * utilisateur côté serveur, jamais celui d'une carte plus ancienne. Les cartes
+ * périmées restent lisibles mais leur bouton est neutralisé.
+ * ⚠️ Le bouton n'est actif que TOUR AU REPOS et CONNECTÉ : pendant un run, un
+ * message envoyé serait une INJECTION (steer) dans le tour en cours, pas une
+ * relance ; hors ligne, il n'y aurait rien à envoyer. L'état est donc RÉÉVALUÉ
+ * à chaque `refresh()` (voir `setSessionState` / `setConnection`). */
+const errorCards = createErrorCards({
+  container: els.conversation,
+  canRetry: () => enLigne && etatSession !== "streaming",
+  onRetry: () => relancerDernierTour(),
+});
+
 /* ─── FICHIERS dans la conversation (envoi ET réception) ───────────────────
  * Deux sources DISTINCTES :
  *  - les fichiers joints par l'UTILISATEUR portent leur marqueur DANS le
@@ -1101,6 +1127,10 @@ function setConnection(online) {
   els.connection.textContent = online ? "connecté" : "hors ligne";
   els.connection.classList.toggle("pill--online", online);
   els.connection.classList.toggle("pill--offline", !online);
+  // La relance exige une connexion : une carte d'erreur ouverte pendant une
+  // coupure doit s'ouvrir (ou se refermer) dès que l'état change.
+  enLigne = online === true;
+  errorCards.refresh();
 }
 
 /**
@@ -1133,6 +1163,10 @@ function setSessionState(state) {
   }
   // E5 — badge NON MASQUABLE : visible UNIQUEMENT sur l'état serveur `waiting`.
   if (els.pendingBadge) els.pendingBadge.hidden = state !== "waiting";
+  // Une carte d'erreur rendue AVANT cette trame (elle arrive après
+  // `run_finished`) doit s'ouvrir MAINTENANT, si le tour est bien terminé.
+  etatSession = typeof state === "string" && state !== "" ? state : "idle";
+  errorCards.refresh();
 }
 
 function clearEmpty() {
@@ -1530,6 +1564,36 @@ function ensureContentBubble(pinned = isConversationPinned()) {
 }
 
 /**
+ * Ouvre une BULLE D'ERREUR : une carte typée y est posée toute seule (la bulle
+ * n'est donc jamais vide), avec son bouton de relance.
+ *
+ * ⚠️ REPLI : si la carte ne peut pas être construite (brique indisponible,
+ * description impossible), on retombe EXACTEMENT sur l'affichage d'avant — une
+ * bulle d'erreur en texte brut. Un échec de rendu ne doit jamais être un échec muet.
+ *
+ * @param {{code?: string, message?: string}} err échec à décrire
+ * @param {{retry?: boolean}} [opts]
+ * @returns {HTMLElement} la bulle créée
+ */
+function appendErrorBubble(err, { retry = true } = {}) {
+  // `pinned` mesuré AVANT que le fil ne grandisse (état STICKY préservé).
+  const pinned = isConversationPinned();
+  clearEmpty();
+  ensureDaySeparator(Date.now());
+  const div = document.createElement("div");
+  div.className = "message message--assistant message--error";
+  els.conversation.appendChild(div);
+  setMessageTime(div, Date.now(), false);
+  const carte = errorCards.show(err, { parent: div, host: div, retry });
+  if (carte === null) {
+    // Repli texte : le message RÉEL, jamais une bulle vide.
+    div.appendChild(createMessageBody(err && err.message ? err.message : "erreur"));
+  }
+  pinIfNeeded(pinned);
+  return div;
+}
+
+/**
  * Bulle de RÉCAPITULATIF GÉNÉRÉ (point de départ d'une conversation dédiée).
  *
  * ⚠️ Ce n'est NI un message de l'utilisateur NI un message de Yuki : c'est une
@@ -1633,6 +1697,9 @@ function applyTranscript(transcript) {
   // Pastilles d'outils : leur état de groupe (fusion ×N) est vidé avec le DOM —
   // le snapshot les reconstruit depuis `entry.tools`.
   toolChips.reset();
+  // Cartes d'erreur : le fil est reconstruit sans elles (un échec n'est pas un
+  // message du transcript), donc plus aucune carte n'est active.
+  errorCards.reset();
   els.conversation.innerHTML = "";
   currentRenderer = null;
   lastDayKey = null;
@@ -1951,6 +2018,7 @@ function handleFrame(frame) {
     subagentActivity.reset();
     thinkingBlocks.reset();
     toolChips.reset();
+    errorCards.reset();
     // Présence : le serveur sait ainsi si CETTE fenêtre regarde la conversation
     // (décision anti-spam des notifications). Envoyée après `hello`, une fois la
     // session courante connue du serveur.
@@ -1992,9 +2060,23 @@ function handleFrame(frame) {
       );
       return;
     }
+    // RELANCE REFUSÉE (serveur qui ne sait pas relancer, tour encore en cours,
+    // aucun message utilisateur à rejouer) : la carte d'erreur a DÉJÀ quitté le
+    // fil, donc le refus est dit explicitement — jamais un clic silencieux.
+    if (frame.code === "retry_unavailable") {
+      void HolafModal.alert(
+        "Relance impossible",
+        frame.message || "Le dernier message n'a pas pu être relancé.",
+        { okText: "Compris" },
+      );
+      return;
+    }
     // Autre échec (réseau, erreur serveur) : on réactive les boutons de la fenêtre.
     approvalLayer.resetBusy();
-    appendMessage("assistant error", frame.message || "erreur", undefined, Date.now());
+    appendErrorBubble({
+      code: typeof frame.code === "string" ? frame.code : "",
+      message: frame.message || "erreur",
+    });
     return;
   }
   if (type === "sessions") {
@@ -2540,6 +2622,11 @@ function applyEvent(frame) {
         // l'accusé est un message complet, pas un préambule). Un tour qui s'achève
         // NORMALEMENT sur son accusé n'a donc AUCUNE note à ajouter.
         const hasAck = ackBlocks.has(currentAssistant);
+        // ⚠️ Un ÉCHEC n'est plus une phrase posée dans le corps : c'est la CARTE
+        // d'erreur typée (`error-card.js`), qui dit la NATURE de l'échec et
+        // propose de relancer. La bulle n'est donc pas vide pour autant — la
+        // carte EST son contenu. Repli : la note texte d'avant, si la brique
+        // n'a pas pu décrire l'erreur.
         const note =
           frame.reason === "error"
             ? frame.errorMessage || "Le modèle n'a pas répondu (aucun détail fourni)."
@@ -2548,21 +2635,28 @@ function applyEvent(frame) {
               : frame.reason === "done" && !hasText && !hasAck
                 ? "(aucune réponse texte reçue)"
                 : null;
-        if (note !== null) {
+        if (frame.reason === "error") {
+          const bubble = ensureContentBubble(pinned);
+          bubble.classList.add("message--error");
+          const carte = errorCards.show(
+            { code: "llm_error", message: frame.errorMessage ?? "" },
+            { parent: bubble, host: bubble, retry: true },
+          );
+          if (carte === null && currentRenderer) currentRenderer.setText(note);
+        } else if (note !== null) {
           ensureContentBubble(pinned);
           // On écrit dans le CORPS markdown (jamais `textContent` de la bulle :
           // cela effacerait l'en-tête d'heure et le pied technique).
-          if (frame.reason === "error") currentAssistant.classList.add("message--error");
           if (currentRenderer) currentRenderer.setText(note);
         }
         ackBlocks.settled(currentAssistant);
         pinIfNeeded(pinned);
       } else if (frame.reason === "error") {
-        appendMessage(
-          "assistant error",
-          frame.errorMessage || "Le modèle n'a pas répondu (aucun détail fourni).",
-          undefined,
-          Date.now(),
+        // Aucune bulle en cours (échec avant tout contenu) : la carte ouvre sa
+        // bulle, exactement comme une réponse.
+        appendErrorBubble(
+          { code: "llm_error", message: frame.errorMessage ?? "" },
+          { retry: true },
         );
       }
       currentAssistant = null;
@@ -2872,11 +2966,55 @@ function sendMessage() {
       ...(attached.length > 0 ? { files: attached.map((file) => file.id) } : {}),
     })
   ) {
-    appendMessage("assistant error", "Non connecté au gateway.", undefined, Date.now());
+    appendErrorBubble({ code: "stream_network", message: "Non connecté au gateway." });
     return;
   }
   // Attente LOCALE dès l'envoi : elle couvre le court intervalle avant
   // `run_started` (le serveur peut mettre un instant à accepter le run).
+  showThinking();
+}
+
+/**
+ * RELANCE du dernier message utilisateur (bouton « Réessayer » de la carte
+ * d'erreur).
+ *
+ * ⚠️ RÈGLE (identique à Blobby) : on RELANCE le message déjà présent, on n'en
+ * crée pas un second. C'est le SERVEUR qui rejoue — il retrouve le dernier
+ * message de la conversation, remet la session AVANT ce message puis le
+ * renvoie : aucune bulle utilisateur n'est ajoutée ici, et l'historique relu
+ * (snapshot, rechargement) n'en contient donc qu'UNE.
+ *
+ * ⚠️ POURQUOI PAS UN `message` ORDINAIRE : renvoyer une trame `message` créerait
+ * une SECONDE entrée utilisateur côté serveur (visible après reconnexion) et,
+ * pendant un tour, serait injecté comme consigne (steer) au lieu de relancer.
+ * Le bouton ne s'ouvre donc que tour au repos, et la trame dédiée `retry` dit au
+ * serveur de REJOUER, pas d'ajouter.
+ *
+ * La carte et sa bulle d'erreur quittent le fil AVANT la relance : le message
+ * d'échec ne parle plus d'un tour qui repart. Un refus serveur est dit dans une
+ * modale (`retry_unavailable`, voir `handleFrame`), jamais silencieusement.
+ */
+function relancerDernierTour() {
+  if (!sessionId) return;
+  // Sécurité : pendant un run, une relance serait une injection — le bouton est
+  // déjà désactivé, cette garde ne sert qu'aux appels programmatiques.
+  if (etatSession === "streaming") return;
+  if (!sendRaw({ type: "retry" })) {
+    void HolafModal.alert(
+      "Relance impossible",
+      "La connexion au gateway est perdue : la relance partira dès qu'elle sera rétablie.",
+      { okText: "Compris" },
+    );
+    return;
+  }
+  const retiré = errorCards.removeCard();
+  // La bulle d'erreur retirée était peut-être la bulle courante : on ne doit pas
+  // y écrire la réponse qui arrive.
+  if (retiré) {
+    currentAssistant = null;
+    currentRenderer = null;
+  }
+  // Attente LOCALE dès la relance : elle couvre l'intervalle avant `run_started`.
   showThinking();
 }
 

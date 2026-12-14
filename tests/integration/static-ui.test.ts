@@ -509,7 +509,17 @@ describe("Thème à deux axes (famille × mode) — assets et markup", () => {
 
   it("la copie vendorisée des briques `tokens`, `icons` et `modal` est bien la version pinnée", async () => {
     const manifest = await (await fetch(`${baseUrl}/ui/vendor/holaf/holaf-manifest.json`)).json();
-    expect(manifest).toEqual({ fetch: "0.2.0", modal: "0.7.0", tokens: "0.6.0", icons: "0.1.6" });
+    // Manifeste COMPLET : chaque brique copiée dans `public/ui/vendor/holaf/` y est
+    // pinnée (une copie sans version serait une brique qu'on ne saurait plus mettre
+    // à jour).
+    expect(manifest).toEqual({
+      fetch: "0.2.0",
+      modal: "0.7.0",
+      tokens: "0.6.0",
+      icons: "0.1.6",
+      toolchip: "0.2.0",
+      error: "0.1.0",
+    });
     const css = await (await fetch(`${baseUrl}/ui/vendor/holaf/holaf-modal.css`)).text();
     // Le CSS externe de la brique (extrait de getCss()) est bien servi.
     expect(css).toContain(".holaf-modal-overlay");

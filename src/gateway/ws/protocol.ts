@@ -65,6 +65,22 @@ export type ClientMessage =
       files?: string[];
     }
   | { type: "abort"; runId?: string }
+  | {
+      /**
+       * RELANCE du dernier message UTILISATEUR (bouton « Réessayer »).
+       *
+       * ⚠️ CE N'EST PAS UN ENVOI : le serveur retrouve le dernier message
+       * utilisateur de la conversation, remet la session AVANT ce message (le
+       * tour raté disparaît de l'historique persisté) puis le rejoue. Un client
+       * qui renverrait une trame `message` créerait une SECONDE entrée
+       * utilisateur, visible après reconnexion.
+       *
+       * Refusé (`error`/`retry_unavailable`) si un tour est en cours, si aucun
+       * message utilisateur n'est retrouvable, ou si le serveur ne sait pas
+       * relancer.
+       */
+      type: "retry";
+    }
   | { type: "playback"; runId: string; event: "started" | "aborted" }
   | { type: "switch"; sessionId: string }
   | { type: "new" }
@@ -906,6 +922,9 @@ export function parseClientMessage(raw: string): ParseResult {
         ok: true,
         message: { type: "abort", ...(runId !== undefined ? { runId } : {}) },
       };
+    }
+    case "retry": {
+      return { ok: true, message: { type: "retry" } };
     }
     case "playback": {
       const runId = optionalString(parsed, "runId");

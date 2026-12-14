@@ -1912,6 +1912,68 @@ a.pill:hover {
   color: var(--danger);
 }
 
+/* ─── CARTE D'ERREUR TYPÉE (brique holaf `chaterror`) ───────────────────────
+ * Un échec de tour n'est plus une phrase lâchée dans la bulle : c'est une CARTE
+ * qui dit la NATURE de l'échec (titre de la brique) puis son détail RÉEL (le
+ * message du serveur, jamais un générique) et propose de relancer quand cela a
+ * un sens. Elle est posée DANS la bulle d'erreur (`message--error`) : la teinte
+ * `--danger` du cadre et celle de la carte ne se contredisent donc pas.
+ *
+ * ⚠️ Grammaire de Yuki (filet fin, fond relevé, `--muted` pour le détail). Les
+ * classes de la brique (`holaf-chat-error*`) ne sont PAS utilisées : Yuki impose
+ * son apparence (`public/ui/error-card.js` décide de l'arbre, pas du style). */
+.error-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 2px;
+}
+
+.error-card__title {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.error-card__message {
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.error-card__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* Bouton de relance : même famille que les contrôles du fil (bord fin, fond
+ * relevé). `.message--error` teinte le texte en `--danger` — le bouton reprend
+ * donc la couleur du texte courant plutôt que de l'imposer. */
+.error-card__retry {
+  font: inherit;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.error-card__retry:hover:not([disabled]) {
+  border-color: var(--danger);
+}
+
+.error-card__retry:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.error-card__retry[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ─── Bloc de RÉCAPITULATIF GÉNÉRÉ (conversation dédiée) ─────────────────
  * Ni un message de l'utilisateur ni une réponse de Yuki : c'est une DONNÉE
  * générée, présentée comme un document (largeur pleine, filet d'accent à

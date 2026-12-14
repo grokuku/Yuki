@@ -2451,10 +2451,57 @@ export function createWsTransport(options: WsTransportOptions): Transport {
     });
   }
 
+  /**
+   * RELANCE du dernier message UTILISATEUR — bouton « Réessayer » de la carte
+   * d'erreur du fil. N'écrit RIEN de neuf : le host remet la session avant le
+   * dernier message utilisateur, puis le rejoue. C'est la seule façon de
+   * relancer sans créer une SECONDE entrée utilisateur (une trame `message`
+   * ordinaire en créerait une, visible après reconnexion, et serait même
+   * INJECTÉE comme consigne si un tour tournait encore).
+   *
+   * ⚠️ Tout refus est EXPLICITE (`retry_unavailable`) : le client a déjà retiré la
+   * carte et sa bulle, donc un silence laisserait un clic sans effet visible.
+   */
+  async function handleRetry(client: ClientState): Promise<void> {
+    const host = hostFor(client);
+    // Même garde que l'envoi : on n'écrit pas dans un canal miroir (le focus Pi
+    // pointerait sur une autre conversation).
+    if (refuseMirrorWrite(client, client.focusedId)) return;
+    const sessionId = sessionIdFor(client);
+    if (!sessionId) {
+      sendDirect(client, {
+        type: "error",
+        code: "PI_NOT_READY",
+        message: "Aucune session Pi disponible : rien à relancer.",
+      });
+      return;
+    }
+    if (typeof host.retryLastTurn !== "function") {
+      sendDirect(client, {
+        type: "error",
+        code: "retry_unavailable",
+        message: "Ce serveur ne sait pas relancer un message.",
+      });
+      return;
+    }
+    subscribeFocused(client);
+    try {
+      await host.retryLastTurn(sessionId, { timezone: currentTimeZone() });
+    } catch (error) {
+      // `toPiHostError` conserve le code et le message FRANÇAIS de la façade : le
+      // refus dit POURQUOI (tour en cours, aucun message à rejouer, LLM absent).
+      const piError = toPiHostError(error, { sessionId, logger });
+      sendDirect(client, {
+        type: "error",
+        code: "retry_unavailable",
+        message: piError.message,
+      });
+    }
+  }
+
   async function handleMessage(client: ClientState, message: ClientMessage): Promise<void> {
     const host = hostFor(client);
-    if (message.type !== "message") return;
-    // ⚠️ L'interface affiche un CANAL DISTANT : on n'écrit pas dedans (le focus Pi
+    if (message.type !== "message") return;    // ⚠️ L'interface affiche un CANAL DISTANT : on n'écrit pas dedans (le focus Pi
     // pointerait sur une autre conversation, la réponse partirait au mauvais
     // endroit — d'où un refus explicite, jamais un envoi silencieux).
     if (refuseMirrorWrite(client, client.focusedId)) return;
@@ -2726,6 +2773,19 @@ export function createWsTransport(options: WsTransportOptions): Transport {
               error: error instanceof Error ? error.message : String(error),
             });
           });
+        return;
+      }
+      case "retry": {
+        // ⚠️ MÊME CHAÎNE DE SÉRIALISATION QUE `message` : une relance ne doit pas
+        // s'intercaler pendant qu'un message prépare encore ses images (le retour
+        // en arrière tomberait alors AVANT un envoi non encore accepté).
+        const previous = client.pendingMessage ?? Promise.resolve();
+        const next = previous.then(() => handleRetry(client));
+        client.pendingMessage = next.catch((error: unknown) => {
+          logger.warn("ws.retry.failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
         return;
       }
       case "playback": {
