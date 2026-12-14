@@ -46,6 +46,7 @@ import { iconNode } from "./icons.js";
 import { MOBILE_MEDIA_QUERY, initMobileNav } from "./mobile-nav.js";
 import { createScreenshotBlocks, formatBytes } from "./screenshot-block.js";
 import { createAckBlocks } from "./ack-block.js";
+import { createToolChips } from "./tool-chip.js";
 import { createImageBlocks } from "./image-block.js";
 import { createImageLightbox } from "./lightbox.js";
 import {
@@ -923,6 +924,16 @@ const imageBlocks = createImageBlocks({ container: els.conversation, zoom: image
  * (une action longue a-t-elle été lancée ?), sans appel modèle supplémentaire. */
 const ackBlocks = createAckBlocks({ container: els.conversation });
 
+/* ─── PASTILLES D'APPELS D'OUTILS dans le fil ──────────────────────────────
+ * Deux sources, UNE seule apparence (brique holaf `toolchip`) :
+ *  - le DIRECT (trames de CONTRÔLE éphémères `tool_call` / `tool_result`, aucun
+ *    `seq` consommé, jamais prononcées) ;
+ *  - le RECHARGEMENT (`TranscriptEntry.tools`, relu dans la session) : les mêmes
+ *    pastilles reviennent à la même place, avec le même regroupement ×N.
+ * ⚠️ Repliées par défaut : les arguments et le résultat ne sont construits
+ * qu'au PREMIER dépliage. */
+const toolChips = createToolChips({ container: els.conversation });
+
 /* ─── FICHIERS dans la conversation (envoi ET réception) ───────────────────
  * Deux sources DISTINCTES :
  *  - les fichiers joints par l'UTILISATEUR portent leur marqueur DANS le
@@ -1619,6 +1630,9 @@ function applyTranscript(transcript) {
   // oublie l'alignement t0 (les valeurs FINALES reviennent par `run_summary`).
   stopLiveStats();
   runT0ByRun.clear();
+  // Pastilles d'outils : leur état de groupe (fusion ×N) est vidé avec le DOM —
+  // le snapshot les reconstruit depuis `entry.tools`.
+  toolChips.reset();
   els.conversation.innerHTML = "";
   currentRenderer = null;
   lastDayKey = null;
@@ -1727,6 +1741,14 @@ function renderTranscriptEntry(entry, pinned) {
       // pas rendue du tout (aucune bulle fantôme après restauration).
       const ackText = typeof entry.ack === "string" ? entry.ack : null;
       const bodyText = (entry.text ?? "").trim();
+      // APPELS D'OUTILS du tour : rendus AVANT la bulle de ce message (même place
+      // qu'en direct). Une entrée qui ne porte QUE des pastilles (run coupé en
+      // plein outil) n'ouvre AUCUNE bulle : les pastilles seules.
+      const tools = Array.isArray(entry.tools) ? entry.tools : [];
+      if (bodyText === "" && ackText === null && tools.length > 0) {
+        toolChips.restore(tools, null);
+        return;
+      }
       if (bodyText === "" && ackText === null) return;
       const meta = runMetricsText(entry.metrics);
       // ⚠️ L'ACCUSÉ EST UN MESSAGE À PART ENTIÈRE (sa propre bulle, son heure, son
@@ -1747,6 +1769,7 @@ function renderTranscriptEntry(entry, pinned) {
         }
       }
       const div = appendAssistantMessage(entry.text ?? "", pinned, ts);
+      if (tools.length > 0) toolChips.restore(tools, div);
       setMessageAuthor(div, entry.author);
       if (meta) setMeta(div, meta);
       // RÉACTION : le serveur la fournit (store à part) avec l'identifiant STABLE
@@ -1927,6 +1950,7 @@ function handleFrame(frame) {
     fileBlocks.reset();
     subagentActivity.reset();
     thinkingBlocks.reset();
+    toolChips.reset();
     // Présence : le serveur sait ainsi si CETTE fenêtre regarde la conversation
     // (décision anti-spam des notifications). Envoyée après `hello`, une fois la
     // session courante connue du serveur.
@@ -2174,6 +2198,42 @@ function handleFrame(frame) {
       : sessionId;
     if (!target || target !== sessionId) return;
     reactionControl.apply(frame);
+    return;
+  }
+  // PASTILLE D'OUTIL qui DÉMARRE : trame de CONTRÔLE (aucun `seq` consommé),
+  // traitée AVANT le curseur `seq` (sinon prise pour un doublon). Un fil NON
+  // focalisé ne la dessine pas : son état revient avec son snapshot (les appels
+  // sont dans le transcript, `TranscriptEntry.tools`).
+  // ⚠️ Elle ne crée AUCUNE bulle : c'est une ligne compacte insérée juste
+  // au-dessus de la réponse du tour (`currentAssistant`), comme les blocs de
+  // réflexion. Deux appels identiques consécutifs fusionnent (×N).
+  if (type === "tool_call") {
+    const toolTarget =
+      typeof frame.sessionId === "string" && frame.sessionId.length > 0
+        ? frame.sessionId
+        : sessionId;
+    if (!toolTarget || toolTarget !== sessionId) return;
+    const pinned = isConversationPinned();
+    // ⚠️ ANCRAGE : les pastilles d'un tour se placent juste AVANT la bulle qui
+    // portera sa réponse. Si cette bulle est déjà celle d'un ACCUSÉ (message à
+    // part entière), la réponse ouvrira une NOUVELLE bulle plus bas : les
+    // pastilles vont alors à la fin du fil, sinon elles passeraient AU-DESSUS de
+    // l'accusé (ordre ACCUSÉ → pastilles → RÉPONSE).
+    const toolAnchor =
+      currentAssistant && !ackBlocks.has(currentAssistant) ? currentAssistant : null;
+    toolChips.showCall(frame, toolAnchor);
+    pinIfNeeded(pinned);
+    return;
+  }
+  // RÉSULTAT d'un outil : trame de CONTRÔLE. Il complète la pastille DÉJÀ
+  // affichée (détail dépliable) — jamais une seconde pastille.
+  if (type === "tool_result") {
+    const resultTarget =
+      typeof frame.sessionId === "string" && frame.sessionId.length > 0
+        ? frame.sessionId
+        : sessionId;
+    if (!resultTarget || resultTarget !== sessionId) return;
+    toolChips.showResult(frame);
     return;
   }
   // E3 — ACTIVITÉ d'un sous-agent : trame de CONTRÔLE (aucun `seq` consommé),

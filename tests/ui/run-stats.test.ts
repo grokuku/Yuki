@@ -108,7 +108,9 @@ describe("app.js — pied de stats EN DIRECT, jamais une région aria-live", () 
   });
 
   it("purge le pied provisoire quand le fil est reconstruit (snapshot/rejeu)", () => {
-    expect(app).toMatch(/function applyTranscript[\s\S]{0,600}stopLiveStats\(\)/);
+    // La borne 1000 n'est qu'une MARGE autour des ~570 caractères réels, pas une mesure :
+    // ce qui est vérifié reste la présence de `stopLiveStats()` après `function applyTranscript`.
+    expect(app).toMatch(/function applyTranscript[\s\S]{0,1000}stopLiveStats\(\)/);
   });
 });
 

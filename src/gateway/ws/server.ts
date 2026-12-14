@@ -537,6 +537,26 @@ export function toServerMessage(event: PiEvent): ServerMessage {
         text: event.text,
         source: event.source,
       };
+    case "tool_call":
+      // PASTILLE D'OUTIL : trame de CONTRÔLE (aucun `seq` consommé, jamais
+      // bufferisée) ⇒ jamais dans le rejeu, le snapshot, le transcript ou la
+      // mémoire, et jamais prononcée (le TTS ne reçoit que les `delta` de contenu).
+      return {
+        type: "tool_call",
+        runId: event.runId,
+        callId: event.callId,
+        tool: event.tool,
+        ...(event.args !== undefined ? { args: event.args } : {}),
+      };
+    case "tool_result":
+      return {
+        type: "tool_result",
+        runId: event.runId,
+        callId: event.callId,
+        tool: event.tool,
+        ...(event.result !== undefined ? { result: event.result } : {}),
+        ...(event.isError === true ? { isError: true } : {}),
+      };
     case "run_summary":
       return {
         type: "run_summary",
@@ -832,6 +852,14 @@ export function createWsTransport(options: WsTransportOptions): Transport {
     // dans le rejeu ni dans un snapshot) et AVANT `routeTtsEvent` (jamais
     // prononcé) : c'est une ligne de STATUT, pas une phrase de la réponse.
     if (event.type === "ack") {
+      broadcastControl(event.sessionId, toServerMessage(event));
+      return;
+    }
+    // ⚠️ PASTILLES D'OUTIL : ÉPHÉMÈRES et MUETTES, exactement comme la réflexion et
+    // l'activité d'un sous-agent. Dérouteées AVANT `streams.append` (donc jamais
+    // dans le rejeu ni dans un snapshot) et AVANT `routeTtsEvent` (jamais
+    // prononcées) : une pastille dit qu'une action tourne, ce n'est pas une phrase.
+    if (event.type === "tool_call" || event.type === "tool_result") {
       broadcastControl(event.sessionId, toServerMessage(event));
       return;
     }

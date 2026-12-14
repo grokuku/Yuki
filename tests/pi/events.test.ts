@@ -131,8 +131,42 @@ describe("pi.events — restauration du transcript depuis une session", () => {
       userEntry(""),
       assistantEntry([{ type: "text", text: "réelle réponse" }]),
     ];
+    // ⚠️ L'appel d'outil ne crée TOUJOURS PAS de bulle : il rejoint la PROCHAINE
+    // entrée du fil (`tools`), qui l'affiche en pastille AVANT sa bulle — c'est
+    // la place que le direct lui donne. Aucune bulle muette n'apparaît.
     expect(transcriptFromEntries(entries)).toEqual([
-      { role: "assistant", text: "réelle réponse", id: "a" },
+      {
+        role: "assistant",
+        text: "réelle réponse",
+        id: "a",
+        tools: [{ id: "t", name: "read", args: "{}" }],
+      },
+    ]);
+  });
+
+  it("rattache le RÉSULTAT d'un outil à son appel (même `toolCallId`)", () => {
+    const entries = [
+      userEntry("lis le fichier"),
+      assistantEntry([{ type: "toolCall", id: "t1", name: "read", arguments: { p: "a" } }]),
+      {
+        type: "message",
+        id: "r1",
+        parentId: "a",
+        message: {
+          role: "toolResult",
+          toolCallId: "t1",
+          content: [{ type: "text", text: "contenu" }],
+          isError: false,
+        },
+      },
+      assistantEntry([{ type: "text", text: "Voilà." }]),
+    ];
+    const transcript = transcriptFromEntries(entries);
+    // Le message `toolResult` n'ouvre AUCUNE bulle : son contenu ne vit que dans
+    // le détail dépliable de la pastille.
+    expect(transcript.map((entry) => entry.role)).toEqual(["user", "assistant"]);
+    expect(transcript[1].tools).toEqual([
+      { id: "t1", name: "read", args: '{"p":"a"}', result: "contenu" },
     ]);
   });
 

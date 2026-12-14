@@ -456,6 +456,31 @@ export interface RunMetrics {
 }
 
 /**
+ * APPEL D'OUTIL d'un tour, tel que le fil le montre (pastille « ⚡ outil »).
+ *
+ * ⚠️ C'est une DONNÉE DE SESSION, pas un événement : elle est relue dans les
+ * messages que le SDK persiste (`toolCall` de l'assistant, résultat dans le
+ * message `toolResult` de même `toolCallId`). Un rechargement la retrouve donc
+ * sans dépendre d'un rejeu de trames.
+ *
+ * ⚠️ Les textes sont DÉJÀ BORNÉS côté serveur (`TOOL_TEXT_MAX_CHARS`) : un
+ * argument volumineux (prompt de délégation, contenu de fichier) ne doit ni
+ * gonfler le JSONL de session ni la trame envoyée à l'interface.
+ */
+export interface ToolCallView {
+  /** Identifiant SDK de l'appel (corrélation appel → résultat). */
+  id: string;
+  /** Nom TECHNIQUE de l'outil (`lire_fichier`, `delegate`, `generer_image`…). */
+  name: string;
+  /** Arguments en texte JSON borné. Absent quand l'appel n'en porte pas. */
+  args?: string;
+  /** Résultat en texte borné. Absent tant que l'outil n'a pas rendu la main. */
+  result?: string;
+  /** L'outil a ÉCHOUÉ (le détail l'annonce, la pastille reste neutre). */
+  isError?: boolean;
+}
+
+/**
  * Entrée de transcript : CONTENU SEUL (jamais de réflexion).
  * `timestamp` = instant du message en ms Unix, quand il est connu (message
  * restauré depuis une session, ou message live). Absent pour un ancien message
@@ -518,6 +543,15 @@ export interface TranscriptEntry {
    *    texte) : la bulle montre alors l'accusé seul — jamais une bulle vide.
    */
   ack?: string;
+  /**
+   * APPELS D'OUTILS qui PRÉCÈDENT ce message dans le fil (pastilles ⚡).
+   *
+   * ⚠️ Rattachement CHRONOLOGIQUE : les appels d'un tour sont posés sur la
+   * PREMIÈRE entrée qui suit leur exécution (la réponse du tour), donc
+   * l'interface les dessine juste AVANT sa bulle — exactement là où le direct
+   * les a posés. Absent quand le tour n'appelle aucun outil (cas courant).
+   */
+  tools?: ToolCallView[];
   /**
    * AUTEUR réel du message, pour une conversation MIROIR (canal distant).
    *
@@ -759,6 +793,39 @@ export type PiEvent =
        * prompt qu'il faut renforcer, pas le repli qu'il faut multiplier.
        */
       source: "model" | "fallback";
+    }
+  | {
+      /**
+       * Un OUTIL vient de DEMARRER (le modèle a demandé une action et le SDK
+       * l'exécute). ÉPHÉMÈRE et MUET : le transport la route en trame de
+       * CONTRÔLE (jamais bufferisée, hors TTS) — la pastille n'est pas une
+       * parole de Yuki. La trace DURABLE d'un appel vient du transcript relu
+       * dans la session (`TranscriptEntry.tools`).
+       */
+      type: "tool_call";
+      sessionId: string;
+      runId: string;
+      /** Identifiant SDK de l'appel (le résultat le reprend). */
+      callId: string;
+      /** Nom TECHNIQUE de l'outil. */
+      tool: string;
+      /** Arguments en texte JSON borné (absent si l'appel n'en porte pas). */
+      args?: string;
+    }
+  | {
+      /**
+       * Un OUTIL a RENDU LA MAIN (résultat ou échec). Même régime : trame de
+       * CONTRÔLE éphémère, jamais prononcée, jamais une trame de contenu.
+       */
+      type: "tool_result";
+      sessionId: string;
+      runId: string;
+      callId: string;
+      tool: string;
+      /** Résultat en texte borné. Absent quand l'outil n'a rien rendu. */
+      result?: string;
+      /** L'outil a ÉCHOUÉ. */
+      isError?: boolean;
     }
   | {
       type: "run_finished";

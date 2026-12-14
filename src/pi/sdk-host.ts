@@ -43,6 +43,7 @@ import {
 } from "./config.js";
 import {
   channelForAssistantEvent,
+  clipToolText,
   contentTextFromMessage,
   deltaText,
   errorTextFromMessage,
@@ -651,6 +652,7 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
       ...(entry.subject !== undefined ? { subject: entry.subject } : {}),
       ...(entry.ack !== undefined ? { ack: entry.ack } : {}),
+      ...(entry.tools !== undefined ? { tools: entry.tools } : {}),
     }));
     if (record.partial.length > 0) {
       // Le contenu en cours est un message À PART ENTIÈRE : l'accusé du run, lui,
@@ -842,8 +844,41 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
         if (!run) return;
         const toolName = (raw as { toolName?: unknown }).toolName;
         if (typeof toolName !== "string") return;
+        // PASTILLE d'outil : émise AVANT toute autre chose, indépendamment de
+        // la décision d'accusé (les deux ne se conditionnent pas).
+        const callId = (raw as { toolCallId?: unknown }).toolCallId;
+        const args = clipToolText((raw as { args?: unknown }).args);
+        emitEvent({
+          type: "tool_call",
+          sessionId: record.sessionId,
+          runId: run.runId,
+          callId: typeof callId === "string" ? callId : "",
+          tool: toolName,
+          ...(args !== "" ? { args } : {}),
+        });
         if (run.ackHolding !== true) return;
         maybeAcknowledge(record, run, toolName, run.ackCandidate ?? "");
+        return;
+      }
+      case "tool_execution_end": {
+        // PASTILLE d'outil : l'outil a rendu la main. Le RÉSULTAT est borné ici
+        // (jamais la sortie brute d'une commande dans la trame) ; `isError`
+        // laisse l'interface dire l'échec sans jamais l'inventer.
+        const run = record.currentRun;
+        if (!run) return;
+        const toolName = (raw as { toolName?: unknown }).toolName;
+        if (typeof toolName !== "string") return;
+        const callId = (raw as { toolCallId?: unknown }).toolCallId;
+        const result = clipToolText((raw as { result?: unknown }).result);
+        emitEvent({
+          type: "tool_result",
+          sessionId: record.sessionId,
+          runId: run.runId,
+          callId: typeof callId === "string" ? callId : "",
+          tool: toolName,
+          ...(result !== "" ? { result } : {}),
+          ...((raw as { isError?: unknown }).isError === true ? { isError: true } : {}),
+        });
         return;
       }
       case "message_start": {

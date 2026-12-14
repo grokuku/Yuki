@@ -2439,6 +2439,85 @@ a.pill:hover {
   display: none;
 }
 
+/* ─── PASTILLES D'APPELS D'OUTILS (brique holaf `toolchip`) ─────────────────
+ * Une LIGNE discrète par appel (ou par groupe d'appels identiques ×N),
+ * REPLIÉE par défaut : le fil ne doit pas être envahi par vingt cadres parce que
+ * Yuki a lu vingt fichiers. Le détail (arguments + résultat) n'existe qu'après
+ * le premier dépliage (clic ou Entrée/Espace).
+ *
+ * ⚠️ L'ARBRE et l'ÉTAT viennent de la brique (`public/ui/tool-chip.js`) ; ici,
+ * il n'y a que l'APPARENCE — aucune classe de la brique n'est imposée, aucune
+ * règle d'un autre projet n'est recopiée : c'est la grammaire de Yuki (filet
+ * fin, fond relevé, teinte `--muted`), plus compacte que les blocs d'activité
+ * puisqu'une pastille peut se répéter dans un même tour. */
+.tool-chip {
+  align-self: flex-start;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tool-chip:hover {
+  color: var(--text);
+}
+
+.tool-chip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* Le glyphe ⚡ est DÉJÀ dans le texte du libellé (« ⚡ Lecture ×2 », contrat de la
+ * brique) : le span d'icône n'est donc jamais rendu. Il reste dans l'arbre pour
+ * que la structure de la brique soit intacte. */
+.tool-chip__icon {
+  display: none;
+}
+
+.tool-chip__label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Le détail n'apparaît qu'au DÉPLIAGE : masqué par défaut via l'attribut
+ * `data-expanded` que la brique pose sur la pastille (aucun nœud détruit).
+ * Texte BRUT (jamais du balisage) : retours à la ligne préservés, jetons
+ * insécables coupés, hauteur bornée avec défilement. */
+.tool-chip__detail {
+  display: none;
+  flex-basis: 100%;
+  max-height: 320px;
+  overflow: auto;
+  margin: 4px 0 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-chip[data-expanded="1"] {
+  border-radius: 12px;
+}
+
+.tool-chip[data-expanded="1"] .tool-chip__detail {
+  display: block;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .thinking-indicator {
     animation: none;

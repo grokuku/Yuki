@@ -666,6 +666,43 @@ export type ServerMessage =
     }
   | {
       /**
+       * APPEL D'OUTIL qui DÉMARRE (le modèle a demandé une action). L'interface en
+       * fait une PASTILLE « ⚡ libellé », repliée par défaut.
+       *
+       * ⚠️ Trame de CONTRÔLE (aucun `seq` consommé, jamais bufferisée) ⇒ jamais
+       * dans le rejeu, le snapshot, le transcript ou la mémoire, et JAMAIS
+       * prononcée par la synthèse vocale : une pastille n'est pas une parole.
+       *
+       * ⚠️ La TRACE DURABLE d'un appel est le transcript relu dans la session
+       * (`TranscriptEntry.tools`) : un rechargement réaffiche donc les mêmes
+       * pastilles sans dépendre d'un rejeu de trames.
+       */
+      type: "tool_call";
+      runId: string;
+      /** Identifiant SDK de l'appel (le résultat le reprend). */
+      callId: string;
+      /** Nom TECHNIQUE de l'outil (`lire_fichier`, `delegate`, `generer_image`…). */
+      tool: string;
+      /** Arguments en texte JSON BORNÉ (absent si l'appel n'en porte pas). */
+      args?: string;
+    }
+  | {
+      /**
+       * APPEL D'OUTIL TERMINÉ : le résultat (ou l'échec) permet le DÉPLIAGE de la
+       * pastille. Même régime que `tool_call` : trame de CONTRÔLE éphémère et
+       * muette.
+       */
+      type: "tool_result";
+      runId: string;
+      callId: string;
+      tool: string;
+      /** Résultat en texte BORNÉ (absent quand l'outil n'a rien rendu). */
+      result?: string;
+      /** L'outil a ÉCHOUÉ. */
+      isError?: boolean;
+    }
+  | {
+      /**
        * FICHE d'une image DÉJÀ affichée : le PROMPT FINAL publié par le workflow.
        *
        * ⚠️ Elle arrive APRÈS la trame `image` (le texte est lu après les octets) et

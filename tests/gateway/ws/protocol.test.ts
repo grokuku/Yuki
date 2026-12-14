@@ -166,6 +166,54 @@ describe("protocol — mapping événement → trame serveur", () => {
     });
   });
 
+  it("mappe les pastilles d'outil (appel puis résultat)", () => {
+    // Trames de CONTRÔLE : ni `seq`, ni texte de réponse.
+    expect(
+      toServerMessage({
+        type: "tool_call",
+        sessionId: "s1",
+        runId: "r1",
+        callId: "c1",
+        tool: "lire_fichier",
+        args: '{"path":"a.ts"}',
+      } as PiEvent),
+    ).toEqual({
+      type: "tool_call",
+      runId: "r1",
+      callId: "c1",
+      tool: "lire_fichier",
+      args: '{"path":"a.ts"}',
+    });
+    expect(
+      toServerMessage({
+        type: "tool_result",
+        sessionId: "s1",
+        runId: "r1",
+        callId: "c1",
+        tool: "lire_fichier",
+        result: "ok",
+        isError: true,
+      } as PiEvent),
+    ).toEqual({
+      type: "tool_result",
+      runId: "r1",
+      callId: "c1",
+      tool: "lire_fichier",
+      result: "ok",
+      isError: true,
+    });
+    // Un appel sans argument ne transporte pas de champ `args` vide.
+    expect(
+      toServerMessage({
+        type: "tool_call",
+        sessionId: "s1",
+        runId: "r1",
+        callId: "c2",
+        tool: "delegate",
+      } as PiEvent),
+    ).not.toHaveProperty("args");
+  });
+
   it("mappe phase et run_summary", () => {
     expect(
       toServerMessage({

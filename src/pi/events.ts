@@ -13,6 +13,7 @@ import type {
   DeltaChannel,
   PiUsage,
   RunMetrics,
+  ToolCallView,
   TranscriptEntry,
 } from "./types.js";
 import { stripTimestampPrefix } from "./timestamp.js";
@@ -145,6 +146,115 @@ export function contentTextFromMessage(message: RawAgentMessage): string {
     }
   }
   return parts.join("");
+}
+
+/** Borne des textes d'arguments/résultat joints à une pastille d'outil. */
+export const TOOL_TEXT_MAX_CHARS = 4000;
+
+function safeJson(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    try {
+      return String(value);
+    } catch {
+      return "";
+    }
+  }
+}
+
+/**
+ * Texte BORNÉ d'une valeur d'outil (arguments ou résultat), pour l'affichage.
+ *
+ * Un objet est sérialisé en JSON (jamais `[object Object]`) ; un résultat de la
+ * forme `{content: [{type:"text", text}]}` rend son texte seul (c'est ce qu'un
+ * outil Pi renvoie). Toute valeur non sérialisable retombe sur `String`.
+ */
+export function clipToolText(
+  value: unknown,
+  max: number = TOOL_TEXT_MAX_CHARS,
+): string {
+  const limit = Number.isFinite(max) && max > 0 ? Math.floor(max) : TOOL_TEXT_MAX_CHARS;
+  let text = "";
+  if (typeof value === "string") text = value;
+  else if (value === null || value === undefined) text = "";
+  else {
+    // Un résultat d'outil est un TABLEAU de blocs (`message.content`) ou un
+    // objet qui en porte un (`{content: [...]}`) : on en tire le TEXTE seul.
+    const blocks = Array.isArray(value)
+      ? value
+      : Array.isArray((value as { content?: unknown }).content)
+        ? ((value as { content: unknown[] }).content)
+        : null;
+    if (blocks === null) text = safeJson(value);
+    else {
+      const parts: string[] = [];
+      for (const block of blocks) {
+        if (!block || typeof block !== "object") continue;
+        const record = block as Record<string, unknown>;
+        if (record.type === "text" && typeof record.text === "string") parts.push(record.text);
+      }
+      text = parts.length > 0 ? parts.join("\n") : safeJson(value);
+    }
+  }
+  if (text.length <= limit) return text;
+  return text.slice(0, limit);
+}
+
+/**
+ * APPELS D'OUTILS portés par le contenu d'un message assistant, dans l'ordre.
+ *
+ * Un appel s'y lit `{type:"toolCall", id, name, arguments}` (forme du SDK Pi).
+ * Toute autre forme est ignorée : on ne fabrique jamais d'appel de fantaisie.
+ */
+function toolCallsOfMessage(message: RawAgentMessage): ToolCallView[] {
+  const content = message.content;
+  if (!Array.isArray(content)) return [];
+  const out: ToolCallView[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const record = block as Record<string, unknown>;
+    if (record.type !== "toolCall") continue;
+    const name = record.name;
+    if (typeof name !== "string" || name === "") continue;
+    const id = typeof record.id === "string" ? record.id : "";
+    const args = clipToolText(record.arguments);
+    out.push({
+      id,
+      name,
+      ...(args !== "" ? { args } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * RÉSULTATS d'outils relus dans les messages `toolResult` de la branche.
+ *
+ * ⚠️ Ces messages ne sont PAS des messages du fil (le transcript ne rend que
+ * `user`/`assistant`) : leur contenu n'entre dans l'interface que par le détail
+ * replié d'une pastille, jamais dans une bulle.
+ */
+function toolResultsOfEntries(
+  entries: readonly unknown[],
+): Map<string, { result?: string; isError?: boolean }> {
+  const out = new Map<string, { result?: string; isError?: boolean }>();
+  for (const raw of entries) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as { type?: unknown; message?: unknown };
+    if (entry.type !== "message") continue;
+    const message = entry.message as RawAgentMessage | undefined;
+    if (!message || message.role !== "toolResult") continue;
+    const callId = (message as { toolCallId?: unknown }).toolCallId;
+    if (typeof callId !== "string" || callId === "") continue;
+    const result = clipToolText(message.content);
+    const isError = (message as { isError?: unknown }).isError === true;
+    out.set(callId, {
+      ...(result !== "" ? { result } : {}),
+      ...(isError ? { isError: true } : {}),
+    });
+  }
+  return out;
 }
 
 /** Options de reconstruction du transcript depuis une session reprise. */
@@ -360,6 +470,28 @@ export function transcriptFromEntries(
   // message ASSISTANT par identifiant d'entrée, pour corréler les métriques.
   const assistantIndexById = new Map<string, number>();
   /**
+   * APPELS D'OUTILS en attente de leur place : ils sont posés sur la PROCHAINE
+   * entrée du fil, donc rendus AVANT sa bulle (position du direct).
+   *
+   * ⚠️ Les résultats viennent des messages `toolResult` de la branche (même
+   * `toolCallId`) : un appel dont le résultat n'a pas été persisté (abandon en
+   * plein outil) reste un appel SANS résultat — jamais un résultat inventé.
+   */
+  const toolResults = toolResultsOfEntries(entries);
+  let pendingTools: ToolCallView[] = [];
+  const collectTools = (message: RawAgentMessage): void => {
+    for (const call of toolCallsOfMessage(message)) {
+      const outcome = call.id !== "" ? toolResults.get(call.id) : undefined;
+      pendingTools.push(outcome ? { ...call, ...outcome } : call);
+    }
+  };
+  const takePendingTools = (): ToolCallView[] => {
+    if (pendingTools.length === 0) return [];
+    const tools = pendingTools;
+    pendingTools = [];
+    return tools;
+  };
+  /**
    * Accusé EN ATTENTE de sa place : il ouvre une entrée À LUI dès qu'on sait où
    * (juste AVANT la prochaine entrée du fil, quelle qu'elle soit).
    *
@@ -429,6 +561,10 @@ export function transcriptFromEntries(
         ? stripSourcesBlock(stripFilesBlock(stripTimestampPrefix(rawText)))
         : rawText;
     if (role === "assistant") {
+      // APPELS D'OUTILS de ce message : ils sont retenus jusqu'à la PROCHAINE
+      // entrée du fil (la réponse du tour) et posés sur elle. Le direct les a
+      // affichés AVANT cette bulle-là : le rechargement fait de même.
+      collectTools(message as RawAgentMessage);
       const trimmed = text.trim();
       // ⚠️ MESSAGE QUI N'ÉTAIT QUE L'ACCUSÉ : le modèle a écrit la phrase, puis
       // appelé l'action longue — ce n'est pas une réponse, et le direct ne lui a
@@ -473,9 +609,11 @@ export function transcriptFromEntries(
     // DANS SON PROPRE message : on le pose AVANT lui, jamais dedans.
     takeAck(timestamp);
     flushPendingAck(role === "assistant");
+    const tools = takePendingTools();
     transcript.push({
       role,
       text,
+      ...(tools.length > 0 ? { tools } : {}),
       ...(entryId !== undefined ? { id: entryId } : {}),
       ...(timestamp !== undefined ? { timestamp } : {}),
     });
@@ -486,6 +624,13 @@ export function transcriptFromEntries(
   // Un accusé resté en attente ouvre sa propre entrée : jamais une bulle vide,
   // jamais un accusé perdu.
   flushPendingAck();
+  // Des appels d'outils SANS réponse après eux (run coupé en plein outil) gardent
+  // leur place : une entrée SANS texte qui ne porte QUE les pastilles. Le rendu
+  // n'en fait aucune bulle vide (voir `renderTranscriptEntry`).
+  const leftoverTools = takePendingTools();
+  if (leftoverTools.length > 0) {
+    transcript.push({ role: "assistant", text: "", tools: leftoverTools });
+  }
 
   // PASSAGE 2 — statistiques d'exécution (`yuki.run_metrics`). Une entrée
   // orpheline — parent disparu, session corrompue, ancienne version — est
