@@ -164,6 +164,20 @@ export interface BotFieldDescriptor extends DescripteurCommun {
   readonly scope: "bot";
   readonly env?: never;
   readonly mixteMerge?: never;
+  /**
+   * ⚠️ PAS DE REPLI SUR LE STORE COMMUN — règle « pas de cohabitation ».
+   *
+   * Par défaut, une clé `bot` absente de l'overlay retombe sur la valeur du store
+   * commun `config.json` (héritage d'avant le lot 35b). C'est un MENSONGE pour un
+   * réglage qui a DÉJÀ une source par bot : la valeur GLOBALE, réglée à l'époque où
+   * le réglage était unique, continuerait d'être lue pour TOUS les bots qui n'ont
+   * rien réglé — « Discord activé » affiché sur un bot où rien n'est activé
+   * (capture utilisateur du 2026-12-15, bot `yuki`).
+   *
+   * Avec ce drapeau, la valeur est `overlay du bot` sinon DÉFAUT du schéma : le
+   * store commun n'est jamais lu pour cette clé (`valeurBot`, `origine`).
+   */
+  readonly sansRepliCommun?: true;
 }
 
 /**
@@ -795,6 +809,9 @@ export const CONFIG_SCHEMA: Readonly<Record<string, FieldDescriptor>> = {
   // `apply: hot` : la valeur est relue à chaque connexion d'adaptateur.
   "chat.mattermost.enabled": {
     scope: "bot",
+    // ⚠️ AUCUN repli sur le store commun (`sansRepliCommun`) : la valeur GLOBALE
+    // d'avant les interrupteurs par bot ne doit plus être lue pour personne.
+    sansRepliCommun: true,
     type: "enum",
     enum: ["on", "off"],
     default: "off",
@@ -831,6 +848,10 @@ export const CONFIG_SCHEMA: Readonly<Record<string, FieldDescriptor>> = {
   },
   "chat.discord.enabled": {
     scope: "bot",
+    // ⚠️ AUCUN repli sur le store commun (`sansRepliCommun`) : c'est CETTE lecture
+    // héritée qui affichait « Discord est ACTIVÉ » sur le bot `yuki` alors que rien
+    // n'était activé pour lui.
+    sansRepliCommun: true,
     type: "enum",
     enum: ["on", "off"],
     default: "off",

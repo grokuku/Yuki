@@ -302,7 +302,7 @@ export function initChatPanel(deps) {
 
   /** Une section par plateforme, construite par la MÊME fabrique. */
   const platforms = PLATFORMS.map((description) =>
-    renderPlatform({ description, request, report, shared, refresh, modal }),
+    renderPlatform({ description, request, report, shared, refresh, modal, botDuRun }),
   );
 
   /**
@@ -354,8 +354,17 @@ export function initChatPanel(deps) {
  * ⚠️ Tout ce qui n'est PAS spécifique (badge, raison, jeton, backfill, canaux) est écrit
  * ici UNE fois. Les `extraFields` sont la seule différence : URL du serveur pour Mattermost,
  * serveur suivi + borne d'envoi pour Discord.
+ *
+ * ⚠️ INTERRUPTEUR DE PLATEFORME ICI AUSSI (2026-12-15) : ce panneau est celui du BOT DE LA
+ * PILE, et il n'offrait AUCUN interrupteur `chat.<plateforme>.enabled` — le réglage
+ * n'était réglable que pour un AUTRE bot (`initChatPanelBot`). Un bot de la pile dont
+ * l'interrupteur était allumé sans jeton affichait donc un avertissement dans la barre
+ * latérale (« Discord est ACTIVÉ mais aucun jeton n'est enregistré ») SANS aucun moyen de
+ * l'éteindre depuis l'interface. Le bouton écrit sur la route DU BOT
+ * (`PUT /api/bots/<botDuRun>/config`, clé `scope: bot`), jamais sur `/api/config` (qui la
+ * refuse : `bot_scoped_field`).
  */
-function renderPlatform({ description, request, report, shared, refresh, modal }) {
+function renderPlatform({ description, request, report, shared, refresh, modal, botDuRun }) {
   const platform = description.id;
   const section = h("section", { class: "config-group" });
   const title = h("h2", { class: "config-group__title", text: description.titre });
@@ -367,6 +376,60 @@ function renderPlatform({ description, request, report, shared, refresh, modal }
   // pas une information neutre.
   const intentLine = h("p", { class: "config-error" });
   intentLine.hidden = true;
+
+  // ─── Interrupteur de la plateforme POUR CE BOT ───────────────────────────
+  // ⚠️ Sans lui, le bandeau de la barre latérale renvoyait vers un réglage
+  // introuvable (« /bots?b=<bot> → Plateformes → « Discussions — Discord » »).
+  // Règle utilisateur absolue : TOUT réglage est éditable depuis l'interface web.
+  let activationRow = null;
+  let activationButton = null;
+  let activationState = null;
+  const botCible = typeof botDuRun === "string" ? botDuRun.trim() : "";
+  if (botCible !== "") {
+    const nomPlateforme = platform === "discord" ? "Discord" : "Mattermost";
+    activationButton = h("button", {
+      class: "button button--small",
+      type: "button",
+      id: `chat-${platform}-enabled`,
+      "aria-pressed": "false",
+      text: "Désactivée",
+    });
+    activationState = h("p", { class: "config-helper" });
+    activationButton.addEventListener("click", () => {
+      void (async () => {
+        const actif = activationButton.getAttribute("aria-pressed") === "true";
+        activationButton.disabled = true;
+        try {
+          // ⚠️ Route DU BOT : `chat.<plateforme>.enabled` est une clé `scope: bot`.
+          await request(cheminConfigBot(botCible), {
+            method: "PUT",
+            headers: BOT_WRITE_HEADERS,
+            body: JSON.stringify({ [`chat.${platform}.enabled`]: actif ? "off" : "on" }),
+          });
+          await refresh();
+        } catch (error) {
+          await report(setError, "Plateforme non enregistrée", error);
+        } finally {
+          activationButton.disabled = false;
+        }
+      })();
+    });
+    activationRow = h("div", { class: "chat-panel__field" }, [
+      h("h3", {
+        class: "config-group__title",
+        text: `Plateforme activée pour ${botCible}`,
+      }),
+      h("div", { class: "config-actions" }, [activationButton]),
+      activationState,
+      h("p", {
+        class: "config-helper",
+        text:
+          `${nomPlateforme} est un interrupteur PROPRE À CE BOT : un jeton posé n'active ` +
+          "rien à lui seul, et l'allumer sans jeton n'ouvre aucune connexion. Le local " +
+          "n'est pas concerné : il reste toujours disponible.",
+      }),
+    ]);
+  }
 
   // ─── Champs propres à la plateforme ─────────────────────────────────────
   let extraRow = null;
@@ -714,6 +777,7 @@ function renderPlatform({ description, request, report, shared, refresh, modal }
     statusLine,
     reasonLine,
     intentLine,
+    ...(activationRow !== null ? [activationRow] : []),
     ...(extraRow !== null ? [extraRow] : []),
     tokenRow,
     connectRow,
@@ -745,6 +809,29 @@ function renderPlatform({ description, request, report, shared, refresh, modal }
     const badge = badgeFor({ plateforme: vue.plateforme });
     statusLine.textContent = `${badge.glyph} ${badge.label}`;
     statusLine.title = badge.title;
+    // ⚠️ L'interrupteur ne s'AFFIRME que si le serveur le dit (`plateformes.<p>`
+    // booléen). Sans cette valeur, le bouton reste désactivé : on n'invente ni
+    // « activée » ni « désactivée ».
+    if (activationButton !== null) {
+      const nomPlateforme = platform === "discord" ? "Discord" : "Mattermost";
+      const drapeau = shared.state?.plateformes?.[platform];
+      if (typeof drapeau === "boolean") {
+        activationButton.disabled = false;
+        activationButton.setAttribute("aria-pressed", drapeau ? "true" : "false");
+        activationButton.textContent = drapeau ? "Activée" : "Désactivée";
+        activationState.textContent = drapeau
+          ? `${nomPlateforme} : ACTIVÉE pour ce bot — la connexion s'ouvre dès qu'un ` +
+            "jeton est enregistré (état ci-dessus)."
+          : `${nomPlateforme} : désactivée pour ce bot — aucune connexion n'est ouverte ` +
+            "même si un jeton est posé.";
+      } else {
+        activationButton.disabled = true;
+        activationButton.setAttribute("aria-pressed", "false");
+        activationButton.textContent = "État inconnu";
+        activationState.textContent =
+          "État de l'interrupteur inconnu : le serveur ne l'a pas rapporté.";
+      }
+    }
     const raison = vue.plateforme?.raison;
     reasonLine.hidden = typeof raison !== "string" || raison === "";
     reasonLine.textContent = raison ?? "";

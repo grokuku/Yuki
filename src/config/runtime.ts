@@ -574,6 +574,11 @@ export class ConfigRuntime {
     if (descriptor?.scope === "instance") {
       return path in this.values ? "store" : "default";
     }
+    // ⚠️ Une clé `sansRepliCommun` ne lit JAMAIS le store commun : l'y trouver ne
+    // change pas sa valeur (défaut), donc son origine n'est pas « store ».
+    if (descriptor?.scope === "bot" && descriptor.sansRepliCommun === true) {
+      return path in overlay ? "store" : "default";
+    }
     if (path in overlay || path in this.values) return "store";
     return "default";
   }
@@ -584,12 +589,26 @@ export class ConfigRuntime {
     return this.defaults[path] ?? "";
   }
 
-  /** Valeur d'une clé de BOT : overlay d'abord, store commun en repli. */
+  /**
+   * Valeur d'une clé de BOT : overlay d'abord, store commun en repli — SAUF pour
+   * les clés `sansRepliCommun` (règle « pas de cohabitation »).
+   *
+   * ⚠️ DÉFAUT CORRIGÉ (capture utilisateur du 2026-12-15) : `chat.discord.enabled`
+   * (interrupteur PROPRE À UN BOT) retombait sur la valeur du store commun
+   * `config.json` — la source GLOBALE d'avant les interrupteurs par bot. Un bot qui
+   * n'avait rien activé héritait donc d'un « on » global et l'interface annonçait
+   * « Discord est ACTIVÉ mais aucun jeton n'est enregistré ». Deux sources pour un
+   * même réglage : l'ancienne est RETIRÉE (défaut du schéma), jamais conservée.
+   */
   private valeurBot(
     path: string,
     overlay: Readonly<Record<string, string | number>>,
   ): string | number {
     if (path in overlay) return overlay[path] as string | number;
+    const descriptor = descriptorOf(path);
+    if (descriptor?.scope === "bot" && descriptor.sansRepliCommun === true) {
+      return this.defaults[path] ?? "";
+    }
     return this.valeurCommune(path);
   }
 
