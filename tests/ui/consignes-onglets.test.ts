@@ -78,6 +78,9 @@ describe("① onglets IDENTIQUES pour tous les bots (aucun bot dans le calcul)",
       "memoire",
       "plateformes",
       "declencheurs",
+      // ⚠️ GARDE RÉVISÉE (2026-12-15, LOT 2 MCP) : l'onglet « mcp » (serveurs
+      // MCP d'un bot + leur jeton de coffre) est AJOUTÉ en dernier.
+      "mcp",
     ]);
     // ⚠️ GARDE RÉVISÉE (2026-11-19, LOT A) : l'onglet « catalogue » est AJOUTÉ
     // à la page Instance (fournisseurs + modèles, `catalogue-llm.js`).

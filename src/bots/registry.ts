@@ -90,6 +90,11 @@ export const SLUG_BOT_PATTERN = /^[a-z0-9][a-z0-9-]{1,30}$/;
  * ⚠️ `execution` et `delegation` sont STRUCTURELLES : sans l'une des deux, le
  * worker lourd n'est jamais instancié (`src/bots/profils.ts`), donc `run_command`
  * ne peut pas exister — même par un job importé ou une tâche planifiée.
+ *
+ * ⚠️ `mcp` (lot 2) ouvre les outils des SERVEURS MCP déclarés par le bot
+ * (`mcp.serveurs`). Comme toute capacité, elle ne fait que RESTREINDRE : un bot
+ * sans `mcp` n'obtient AUCUN outil `mcp_*`, même si un serveur est déclaré
+ * (`OUTILS_DES_CAPACITES.mcp`, `src/llm/tool-policy.ts`).
  */
 export type CapaciteBot =
   | "fichiers"
@@ -103,7 +108,8 @@ export type CapaciteBot =
   | "secrets"
   | "programmation"
   | "memoire"
-  | "builtins";
+  | "builtins"
+  | "mcp";
 
 /** Capacités ACCEPTÉES par le registre (ordre canonique d'affichage). */
 export const CAPACITES_BOT: readonly CapaciteBot[] = [
@@ -119,6 +125,7 @@ export const CAPACITES_BOT: readonly CapaciteBot[] = [
   "programmation",
   "memoire",
   "builtins",
+  "mcp",
 ];
 
 /** Vrai si la valeur est une capacité connue. */

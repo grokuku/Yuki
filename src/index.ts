@@ -225,6 +225,14 @@ import {
   LIBRARIAN_SYNTHESIZER_SYSTEM_PROMPT,
   type LibrarianShotView,
 } from "./librarian/index.js";
+import {
+  PREPARATION_MCP_VIDE,
+  lireServeursMcp,
+  preparerMcpDesBots,
+  testerServeurMcp,
+  type BotMcpDeclare,
+  type PreparationMcp,
+} from "./mcp/index.js";
 import { collectSecretValues, createLogger } from "./observability/logger.js";
 import {
   ConsolidationArchiveStore,
@@ -1982,6 +1990,65 @@ async function main(): Promise<void> {
   });
 
   /**
+   * ⚠️ LOT 3 (MCP) — LES OUTILS DES SERVEURS MCP, DÉCOUVERTS AU DÉMARRAGE.
+   *
+   * C'est le SEUL moment où un serveur MCP est contacté (`initialize` +
+   * `tools/list`) : les outils rendus ici sont ensuite FIGÉS dans l'allowlist et
+   * dans les définitions d'outils du host (aucune découverte pendant un tour).
+   *
+   * ⚠️ TROIS GARDE-FOUS, dans cet ordre :
+   *  1. la CAPACITÉ `mcp` du bot est vérifiée dans `preparerMcpDesBots` : un bot
+   *     sans elle n'ouvre AUCUNE connexion et n'obtient ZÉRO outil `mcp_*` ;
+   *  2. `mcp.serveurs` est lu dans l'overlay DU BOT (portée `bot`) ;
+   *  3. tout échec (jeton absent, serveur injoignable, 401, 503, délai) est
+   *     journalisé et porté dans l'état — le démarrage continue avec les
+   *     serveurs qui répondent.
+   */
+  const botsPourMcp: BotMcpDeclare[] = [botDuRun, ...bots.aDemarrer.map((entree) => entree.id)]
+    .filter((botId, index, tous) => tous.indexOf(botId) === index)
+    .map((botId) => ({
+      botId,
+      capacites: capacitesDuBot(botId),
+      // ⚠️ Lecture TOLÉRANTE (`lireServeursMcp`) : un store à moitié écrit ne
+      // doit jamais empêcher le démarrage.
+      serveurs: lireServeursMcp(
+        (configsBots.get(botId) ?? config).getString("mcp.serveurs"),
+      ),
+    }));
+  let preparationMcp: PreparationMcp = PREPARATION_MCP_VIDE;
+  try {
+    preparationMcp = await preparerMcpDesBots({
+      bots: botsPourMcp,
+      lireJeton: (nomSecret) => secretStore?.lookup(nomSecret),
+      logger,
+    });
+    for (const [botId, etat] of preparationMcp.etatParBot) {
+      const outils = preparationMcp.outilsParBot.get(botId) ?? [];
+      logger.info("mcp.bot", {
+        bot: botId,
+        outils: outils.length,
+        serveurs: etat
+          .map((serveur) => `${serveur.nom}:${serveur.ok ? "ok" : (serveur.code ?? "echec")}`)
+          .join(","),
+      });
+    }
+  } catch (error) {
+    // ⚠️ Jamais bloquant : un serveur MCP en échec ne doit pas empêcher le bot
+    // de démarrer (la découverte elle-même ne lève pas — ceci est le filet).
+    logger.warn("mcp.preparation.echec", { error: messageOf(error) });
+    preparationMcp = PREPARATION_MCP_VIDE;
+  }
+  /**
+   * OUTILS MCP DÉCOUVERTS POUR UN BOT (noms exposés `mcp_<serveur>_<outil>`).
+   *
+   * ⚠️ Ils rejoignent `ToolAllowlistOptions.outilsMcp` et passent ensuite par
+   * `filtrerSelonCapacites` comme tous les autres outils : la capacité `mcp`
+   * reste la seule interruptrice.
+   */
+  const outilsMcpDuBot = (botId: string): readonly string[] =>
+    preparationMcp.outilsParBot.get(botId) ?? [];
+
+  /**
    * Libraire CONFIGURÉ (URL de base renseignée) et CAPTURES de pages web activées.
    *
    * ⚠️ Lus À CHAUD ici : `lightToolOptions` est partagée par le host local (créé au
@@ -2082,7 +2149,14 @@ async function main(): Promise<void> {
   const outilsLegerDuBot = (botId: string): readonly string[] =>
     toolAllowlistForChat(
       "light",
-      { ...lightToolOptions(), capacites: capacitesDuBot(botId) },
+      {
+        ...lightToolOptions(),
+        capacites: capacitesDuBot(botId),
+        // ⚠️ OUTILS MCP DE CE BOT (lot 3) : noms découverts à SON démarrage —
+        // liste FIGÉE. Filtrés par la capacité `mcp` juste à côté, comme les
+        // autres : un bot sans la capacité n'en garde AUCUN.
+        outilsMcp: outilsMcpDuBot(botId),
+      },
       { chatMode: "local", remoteAgents: false, remoteTools: false },
     );
 
@@ -4759,6 +4833,17 @@ async function main(): Promise<void> {
       // donc `local`, et sa liste est EXACTEMENT celle que le prompt annonce
       // (`outilsLegerPile`) — une seule liste, aucun texte divergent.
       tools: outilsLegerPile,
+      // ⚠️ OUTILS MCP du bot de la pile (lot 3) : les DÉFINITIONS d'outils sont
+      // fabriquées par la façade (`src/pi/sdk/mcp-tools.ts`) à partir de cette
+      // liste, FIGÉE au démarrage. Absent ⇒ aucun outil MCP enregistré (et
+      // l'allowlist n'en contient aucun : les deux disent la même chose).
+      ...(preparationMcp.services.get(botDuRun) !== undefined
+        ? {
+            outilsMcp: preparationMcp.services.get(botDuRun) as NonNullable<
+              PiHostOptions["outilsMcp"]
+            >,
+          }
+        : {}),
       // ⚠️ Sans worker lourd (profil restreint), `delegation` est ABSENT : le host n'a
       // donc ni port de délégation, ni outil `delegate` (retiré aussi par le profil).
       ...(delegation ? { delegation } : {}),
@@ -4921,6 +5006,15 @@ async function main(): Promise<void> {
           // ⚠️ ALLOWLIST FINALE de CE bot : le prompt de son host annonce
           // exactement ce qu'il a, et son `tools` est cette même liste.
           outilsAutorises: outilsLegerDuBot(botId),
+          // ⚠️ OUTILS MCP DE CE BOT (lot 3) : ses serveurs, ses jetons — jamais
+          // ceux du bot du run.
+          ...(preparationMcp.services.get(botId) !== undefined
+            ? {
+                outilsMcp: preparationMcp.services.get(botId) as NonNullable<
+                  PiHostOptions["outilsMcp"]
+                >,
+              }
+            : {}),
           ...(configBot !== undefined ? { config: configBot } : {}),
           ...(outils !== undefined ? { outils } : {}),
           // ⚠️ FICHIER D'AMORÇAGE HISTORIQUE (`<state>/personality.md`) : sans lui,
@@ -5665,6 +5759,24 @@ async function main(): Promise<void> {
         // « Personnalité » montre la liste réellement annoncée au modèle — jamais
         // une copie susceptible de diverger.
         outilsEffectifs: (botId: string) => [...outilsLegerDuBot(botId ?? config.botId)],
+        // ⚠️ LOT 3 (MCP) — ÉTAT de la découverte des serveurs MCP d'un bot : ce
+        // que le bot a RÉELLEMENT obtenu au démarrage (serveurs OK + outils, ou
+        // cause de l'échec). Aucun appel réseau n'est fait par cette route : la
+        // découverte est FIGÉE, comme l'allowlist.
+        etatMcp: (botId: string) =>
+          preparationMcp.etatParBot.get(botId === "" ? config.botId : botId) ?? [],
+        // ⚠️ LOT 4 (MCP) — TEST d'un serveur MCP déclaré (`initialize` +
+        // `tools/list`), À LA DEMANDE : il crée son PROPRE client à partir de
+        // l'URL déclarée et du jeton du coffre. Il ne lit ni ne modifie la
+        // découverte du démarrage (aucun outil n'est ajouté à chaud) et ne
+        // renvoie JAMAIS le jeton : seul le résultat du sondage remonte.
+        testerMcp: ({ botId, nom, url }) =>
+          testerServeurMcp({
+            botId,
+            serveur: { nom, url },
+            lireJeton: (nomSecret) => secretStore?.lookup(nomSecret),
+            logger,
+          }),
         // ⚠️ PERSONNALITÉ EFFECTIVE d'un bot (lecture seule) : le texte RÉELLEMENT
         // composé, avec sa provenance. Sans elle, la page d'un bot ne pouvait que
         // montrer le défaut LIVRÉ — l'utilisateur en concluait que sa personnalité

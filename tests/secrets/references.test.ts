@@ -12,6 +12,7 @@ import {
   isSecretReferenceName,
   CHAT_TOKEN_NAME_PREFIX,
   MATTERMOST_TOKEN_SECRET_NAME,
+  MCP_TOKEN_NAME_PREFIX,
   isValidSecretName,
   resolveSecretReferences,
   SECRET_NAME_PREFIX,
@@ -51,6 +52,20 @@ describe("references — validation d'un nom", () => {
     expect(MATTERMOST_TOKEN_SECRET_NAME.startsWith(CHAT_TOKEN_NAME_PREFIX)).toBe(true);
     expect(isSecretReferenceName(MATTERMOST_TOKEN_SECRET_NAME)).toBe(false);
     expect(extractSecretReferences("echo ${YUKI_CHAT_MATTERMOST}")).toEqual([]);
+  });
+
+  it("accepte le nom du jeton d'un SERVEUR MCP (lot 2) mais PAS comme référence de commande", () => {
+    // ⚠️ Quatrième préfixe réservé du coffre (`YUKI_MCP_`) : le jeton d'un serveur
+    // MCP y est stocké chiffré sous `YUKI_MCP_<BOT>__<SERVEUR>`
+    // (`src/mcp/jetons.ts`), et il n'a RIEN à faire dans une ligne de commande.
+    expect(MCP_TOKEN_NAME_PREFIX).toBe("YUKI_MCP_");
+    expect(isValidSecretName("YUKI_MCP_GRANOLAF__COMFYUI")).toBe(true);
+    // Le préfixe seul n'est pas un nom, et le tiret reste interdit.
+    expect(isValidSecretName("YUKI_MCP_")).toBe(false);
+    expect(isValidSecretName("YUKI_MCP_GRANOLAF__COMFY-UI")).toBe(false);
+    // Jamais une référence de commande (seul `YUKI_SECRET_` l'est).
+    expect(isSecretReferenceName("YUKI_MCP_GRANOLAF__COMFYUI")).toBe(false);
+    expect(extractSecretReferences("echo ${YUKI_MCP_GRANOLAF__COMFYUI}")).toEqual([]);
   });
 });
 

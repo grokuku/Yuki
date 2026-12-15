@@ -137,14 +137,16 @@ describe("② `bots.maxActifs` n'est PLUS une clé de configuration", () => {
   // ⚠️ GARDE RÉVISÉE (compte 103 → 90) le 2026-11-19 — LOT B du catalogue : les
   // SEIZE réglages par rôle et le catalogue JSON du commit externe sont RETIRÉS,
   // six sélections de rôle (`llm.defaut.*` / `llm.bot.*`) sont AJOUTÉES.
+  // ⚠️ GARDE RÉVISÉE (compte 90 → 91) le 2026-12-15 — LOT 2 MCP : `mcp.serveurs`
+  // (liste des serveurs MCP d'un bot, portée `bot`) est AJOUTÉE.
   // Ce que cette garde protège reste inchangé : `bots.maxActifs` n'est PAS revenue.
-  it("la clé, sa variable et sa portée ont disparu (compte : 90)", () => {
+  it("la clé, sa variable et sa portée ont disparu (compte : 91)", () => {
     expect(CONFIG_SCHEMA["bots.maxActifs"]).toBeUndefined();
     expect(CONFIG_PATHS).not.toContain("bots.maxActifs");
     expect(envNameOf("bots.maxActifs")).toBeUndefined();
     // Le compte exact : la seule chose qu'ajoute ce chiffre, c'est d'obliger à
     // RELIRE cette garde quand le schéma bouge (aucune clé oubliée en silence).
-    expect(CONFIG_PATHS.length).toBe(90);
+    expect(CONFIG_PATHS.length).toBe(91);
   });
 
   it("⚠️ `MAX_BOTS = 6` reste : bots CRÉABLES ≠ bots qui tournent", () => {

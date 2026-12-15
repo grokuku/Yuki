@@ -187,6 +187,8 @@ describe("page du BOT — section « Sources »", () => {
     // `/bots`. Les onglets sont verrouillés par `tests/ui/config-pages.test.ts`.
     // ⚠️ GARDE MODIFIÉE (2026-11-14) : ils sont SEPT — l'onglet « Prompts » a été
     // ajouté (mécanique du prompt), sans déplacer « Déclencheurs ».
+    // ⚠️ GARDE MODIFIÉE (2026-12-15) : ils sont HUIT — l'onglet « MCP » (lot 2)
+    // est ajouté EN DERNIER, sans déplacer « Déclencheurs » non plus.
     const tabLabels = [...BOTS_HTML.matchAll(/<button[^>]*role="tab"[^>]*>\s*([^<]+)/g)].map((m) =>
       m[1].trim(),
     );
@@ -198,6 +200,7 @@ describe("page du BOT — section « Sources »", () => {
       "Mémoire",
       "Plateformes",
       "Déclencheurs",
+      "MCP",
     ]);
     // ⚠️ `#sources-root` est dans le panneau « Déclencheurs », et PAS dans un
     // autre panneau (c'est la correction du lot 3, conservée au déplacement).

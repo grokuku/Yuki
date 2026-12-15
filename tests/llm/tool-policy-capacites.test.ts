@@ -25,7 +25,9 @@ import { describe, expect, it } from "vitest";
 import {
   OUTILS_DES_CAPACITES,
   REMOTE_TOOL_GROUP_OF,
+  capaciteDeLOutil,
   filtrerSelonCapacites,
+  remoteToolGroup,
   toolAllowlist,
   toolAllowlistForChat,
   type BuiltinToolName,
@@ -120,6 +122,10 @@ const ATTENDUS: Readonly<Record<CapaciteBot, readonly string[]>> = {
     "oublier_consigne",
   ],
   builtins: ["find", "grep", "ls", "read"],
+  // ⚠️ LOT 2 (2026-12-15) : la capacité `mcp` n'énumère AUCUN outil — les noms
+  // viennent des serveurs déclarés par le bot (`mcp_<serveur>_<outil>`). Elle les
+  // ouvre par PRÉFIXE (`OUTILS_DES_CAPACITES.mcp.prefixes`).
+  mcp: [],
 };
 
 describe("35h ① — l'univers des outils est exhaustif et PARTITIONNÉ", () => {
@@ -155,7 +161,8 @@ describe("35h ① — l'univers des outils est exhaustif et PARTITIONNÉ", () =>
     }
   });
 
-  it("la table écrite à la main couvre les 12 capacités et les 36 outils", () => {
+  it("la table écrite à la main couvre les 13 capacités et les 36 outils", () => {
+    // ⚠️ 12 → 13 le 2026-12-15 : la capacité `mcp` (lot 2) s'ajoute.
     expect(Object.keys(ATTENDUS).sort()).toEqual([...CAPACITES_BOT].sort());
     const total = Object.values(ATTENDUS).reduce((somme, liste) => somme + liste.length, 0);
     expect(total).toBe(TOUS_LES_OUTILS_CUSTOM.length + BUILTINS.length);
@@ -357,5 +364,77 @@ describe("35h — valeurs inconnues : rien ne s'ouvre", () => {
         capacites: ["inconnue" as unknown as CapaciteBot],
       }),
     ).toEqual([]);
+  });
+});
+
+/**
+ * LOT 2 (2026-12-15) — CAPACITÉ `mcp` : OUVERTURE PAR PRÉFIXE `mcp_*`.
+ *
+ * ⚠️ Les outils MCP ne sont pas énumérables (leur nom vient du SERVEUR déclaré par
+ * le bot, lot 3). La capacité les ouvre donc par PRÉFIXE, et le filtrage reste
+ * FAIL-CLOSED : un bot sans `mcp` n'obtient ZÉRO outil `mcp_*`, même si un serveur
+ * est déclaré dans sa configuration.
+ */
+describe("LOT 2 — capacité `mcp` : préfixe, jamais énumération", () => {
+  it("un bot SANS `mcp` n'obtient AUCUN outil `mcp_*`", () => {
+    const outils = filtrerSelonCapacites(
+      ["mcp_foo_bar", "mcp_comfyui_workflow_list", "read"],
+      TOUTES.filter((capacite) => capacite !== "mcp"),
+    );
+    // Seul `read` (capacité `builtins`) passe : les deux outils MCP, non.
+    expect(outils).toEqual(["read"]);
+    // Et par la porte réelle (rôle + options), le résultat est le même :
+    // l'outil n'entre pas par la capacité d'à côté.
+    const parRole = toolAllowlist("light", {
+      ...TOUT_ACTIVE,
+      capacites: TOUTES.filter((capacite) => capacite !== "mcp"),
+    });
+    expect(parRole.filter((outil) => outil.startsWith("mcp_"))).toEqual([]);
+  });
+
+  it("un bot AVEC `mcp` laisse passer `mcp_foo_bar` (et RIEN d'autre en plus)", () => {
+    expect(filtrerSelonCapacites(["mcp_foo_bar"], ["mcp"])).toEqual(["mcp_foo_bar"]);
+    // Le préfixe n'est pas un joker : un nom qui ne le porte pas reste refusé.
+    expect(filtrerSelonCapacites(["bar_foo", "exec", "mcpfoo"], ["mcp"])).toEqual([]);
+    // Un nom qui COMMENCE par `mcp_` sans être un outil MCP reste un inconnu :
+    // le préfixe ouvre la famille, il n'invente pas de définition.
+    expect(capaciteDeLOutil("mcp_foo_bar")).toBe("mcp");
+  });
+
+  it("un outil `mcp_*` ne rouvre AUCUNE autre capacité (aucun recouvrement)", () => {
+    for (const capacite of CAPACITES_BOT) {
+      if (capacite === "mcp") continue;
+      expect(filtrerSelonCapacites(["mcp_foo_bar"], [capacite]), capacite).toEqual([]);
+    }
+  });
+
+  it("aucun outil écrit à la main ne commence par `mcp` (le préfixe est LIBRE)", () => {
+    // ⚠️ Si un outil fixe prenait ce préfixe, la capacité `mcp` l'ouvrirait par
+    // accident : la convention `mcp_<serveur>_<outil>` est donc verrouillée ici.
+    for (const outil of [...TOUS_LES_OUTILS_CUSTOM, ...BUILTINS]) {
+      expect(outil.startsWith("mcp"), outil).toBe(false);
+    }
+  });
+
+  it("`mcp` est un groupe DÉDIÉ des runs distants, que RIEN n'ouvre", () => {
+    // ⚠️ Un outil MCP n'est PAS joignable depuis un canal suivi : aucun réglage
+    // distant ne nomme ce groupe (`chat.remoteAgents` / `chat.remoteTools` sont
+    // les deux seuls, et aucun des deux ne l'ouvre).
+    expect(remoteToolGroup("mcp_foo_bar")).toBe("mcp");
+    for (const reglages of [
+      { remoteAgents: false, remoteTools: false },
+      { remoteAgents: true, remoteTools: false },
+      { remoteAgents: false, remoteTools: true },
+      { remoteAgents: true, remoteTools: true },
+    ]) {
+      const outils = toolAllowlistForChat(
+        "light",
+        { ...TOUT_ACTIVE, capacites: ["mcp"] },
+        { chatMode: "mattermost", ...reglages },
+      );
+      expect(outils.filter((outil) => outil.startsWith("mcp_")), JSON.stringify(reglages)).toEqual(
+        [],
+      );
+    }
   });
 });

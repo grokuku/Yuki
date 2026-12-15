@@ -98,6 +98,7 @@ import { createRulesExtensionFactory } from "./sdk/rules-extension.js";
 import { createConsignesExtensionFactory } from "./sdk/consignes-extension.js";
 import { createPromptDuTourExtensionFactory } from "./sdk/prompt-du-tour-extension.js";
 import { createConsignesTools } from "./sdk/consignes-tools.js";
+import { createMcpTools } from "./sdk/mcp-tools.js";
 import { createHeritageExtensionFactory } from "./sdk/heritage-extension.js";
 import { createHeritageTools } from "./sdk/heritage-tools.js";
 import { createConversationArchiveTools } from "./sdk/conversation-archive-tools.js";
@@ -2159,6 +2160,15 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       // peut viser celui d'un autre. L'humain voit et supprime tout depuis la
       // page du bot (et le fichier reste éditable à la main).
       customTools.push(...createConsignesTools(options.consignes));
+    }
+    if (options.outilsMcp) {
+      // ⚠️ OUTILS MCP (lot 3) : une définition par outil DÉCOUVERT AU DÉMARRAGE
+      // (`mcp_<serveur>_<outil>`), schéma et description repris du serveur. La
+      // liste est FIGÉE : aucune découverte n'a lieu pendant un tour. Un outil
+      // n'est réellement exposé que si l'allowlist du bot le contient (le SDK
+      // filtre `customTools` par les noms autorisés) — et elle ne le contient
+      // que si la capacité `mcp` est ouverte.
+      customTools.push(...createMcpTools(options.outilsMcp));
     }
     if (options.conversationArchive) {
       // Archive des conversations MISES DE CÔTÉ : RECHERCHE PLEIN TEXTE en

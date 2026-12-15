@@ -219,6 +219,17 @@
           >
             Déclencheurs<span class="config-tab__dot" aria-hidden="true"></span>
           </button>
+          <button
+            class="config-tab"
+            type="button"
+            role="tab"
+            id="tab-mcp"
+            aria-selected="false"
+            aria-controls="panel-mcp"
+            tabindex="-1"
+          >
+            MCP<span class="config-tab__dot" aria-hidden="true"></span>
+          </button>
         </div>
 
         <div id="groups" class="config-panels">
@@ -354,6 +365,28 @@
             hidden
           >
             <div id="sources-root"></div>
+          </section>
+          <!-- ═══ MCP ═════════════════════════════════════════════════════════
+               Les SERVEURS MCP de ce bot (`mcp.serveurs`, portée `bot`) : un
+               nom, une URL, et un JETON qui va au COFFRE sous
+               `YUKI_MCP_<BOT>__<SERVEUR>` (jamais dans `config.json`, jamais
+               réaffiché).
+               ⚠️ Composant autonome monté par id (`mcp-bot.js`).
+               ⚠️ La case de la CAPACITÉ `mcp` reste dans l'onglet « Général »
+               (une seule case par capacité) ; ce panneau la RAPPELLE sans la
+               réécrire.
+               ⚠️ Le bouton « Tester » répond « non implémenté » tant que le
+               client MCP (lot 1) n'existe pas : aucune requête réseau n'est
+               émise depuis cette page. -->
+          <section
+            class="config-panel"
+            role="tabpanel"
+            id="panel-mcp"
+            aria-labelledby="tab-mcp"
+            tabindex="0"
+            hidden
+          >
+            <div id="mcp-root"></div>
           </section>
         </div>
       </div>

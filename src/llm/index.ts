@@ -79,10 +79,16 @@ export {
   // sont publiques — c'est la SEULE règle qui décide de ce qu'un bot peut faire, et
   // les tests la vérifient exhaustivement (capacité × outil).
   OUTILS_DES_CAPACITES,
+  // ⚠️ Lecture INVERSE de la table des capacités : elle sert aux messages de refus
+  // (« le bot n'a pas la capacité … ») — publique depuis le lot 2 (outils MCP).
+  capaciteDeLOutil,
   filtrerSelonCapacites,
   toolAllowlist,
   toolAllowlistForChat,
   TOOL_POLICY,
+  // ⚠️ PRÉFIXE des outils MCP (`mcp_<serveur>_<outil>`) : public, c'est lui qui
+  // décide de ce que la capacité `mcp` ouvre (lot 2).
+  PREFIXE_OUTIL_MCP,
 } from "./tool-policy.js";
 export type {
   AgentDirectoryToolName,
@@ -91,6 +97,8 @@ export type {
   ChatToolPolicyOptions,
   ConversationArchiveToolName,
   CustomToolName,
+  CustomToolNameFixe,
+  McpToolName,
   DelegateToolName,
   ExecutionToolName,
   FileListToolName,

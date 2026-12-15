@@ -74,6 +74,12 @@ const SDK_ALLOWLIST = [
   // redémarrage (bug `grolaf`). Elle ne reçoit que `PortPromptDuTour`
   // (`src/llm/prompt-du-tour.ts`) : aucun type du SDK ne sort de `src/pi/**`.
   "src/pi/sdk/prompt-du-tour-extension.ts",
+  // ⚠️ AJOUTÉ (lot 3 MCP) : OUTILS DES SERVEURS MCP (`mcp_<serveur>_<outil>`) —
+  // une définition d'outil par outil DÉCOUVERT au démarrage. Même périmètre
+  // étroit que les autres : elle n'importe que des TYPES de `src/mcp/decouverte.ts`
+  // (aucun type du SDK ni de typebox ne sort de `src/pi/**`) et le schéma vient
+  // du serveur (`Type.Unsafe`).
+  "src/pi/sdk/mcp-tools.ts",
 ].map((path) => path.split("/").join(sep));
 
 const SDK_IMPORT =

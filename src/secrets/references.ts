@@ -45,6 +45,18 @@ export const SOURCE_TOKEN_NAME_PREFIX = "YUKI_SOURCE_";
  */
 export const CHAT_TOKEN_NAME_PREFIX = "YUKI_CHAT_";
 
+/**
+ * Préfixe RÉSERVÉ du nom de secret portant le JETON d'un SERVEUR MCP d'un bot
+ * (`YUKI_MCP_<BOT>__<SERVEUR>`, voir `src/mcp/jetons.ts`).
+ *
+ * ⚠️ Quatrième préfixe réservé du coffre. Comme le jeton d'une source ou d'un bot
+ * de discussion, il n'est PAS référençable dans une commande
+ * (`isSecretReferenceName` exige `YUKI_SECRET_`) : le jeton d'un serveur MCP n'a
+ * rien à faire dans une ligne de commande, et il ne doit jamais apparaître dans un
+ * transcript de session.
+ */
+export const MCP_TOKEN_NAME_PREFIX = "YUKI_MCP_";
+
 /** Nom du jeton du bot Mattermost (saisi une fois dans
  * `/config → Conversation → « Discussions — Mattermost »`). */
 export const MATTERMOST_TOKEN_SECRET_NAME = "YUKI_CHAT_MATTERMOST";
@@ -54,7 +66,7 @@ export const MATTERMOST_TOKEN_SECRET_NAME = "YUKI_CHAT_MATTERMOST";
 export const DISCORD_TOKEN_SECRET_NAME = "YUKI_CHAT_DISCORD";
 
 /** Nom de secret valide : préfixe réservé + identifiant shell. */
-const SECRET_NAME_PATTERN = /^(?:YUKI_SECRET_|YUKI_SOURCE_|YUKI_CHAT_)[A-Za-z0-9_]+$/;
+const SECRET_NAME_PATTERN = /^(?:YUKI_SECRET_|YUKI_SOURCE_|YUKI_CHAT_|YUKI_MCP_)[A-Za-z0-9_]+$/;
 
 /**
  * Motif des références (`${NOM}` ou `$NOM`). On capture le nom SANS le `$` et

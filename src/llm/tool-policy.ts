@@ -16,6 +16,7 @@
  */
 
 import type { CapaciteBot } from "../bots/registry.js";
+import { BORNE_OUTIL_MCP_SECONDES } from "../mcp/decouverte.js";
 import type { LlmRole } from "./providers.js";
 
 /** Outils builtins exposables (lecture seule au Lot 2). */
@@ -238,8 +239,26 @@ export type ConsigneToolName =
   | "lister_consignes"
   | "oublier_consigne";
 
-/** Tous les noms d'outils custom, par catégorie (garde-fou testable). */
-export type CustomToolName =
+/**
+ * PRÉFIXE des outils venus d'un SERVEUR MCP déclaré par un bot (lot 2).
+ *
+ * ⚠️ Convention de nom : `mcp_<serveur>_<outil>` (slug `[a-z0-9_]`).
+ * ⚠️ Ce préfixe est LIBRE : aucun outil écrit à la main ne commence par `mcp`.
+ */
+export const PREFIXE_OUTIL_MCP = "mcp_";
+
+/**
+ * Outil MCP : son nom vient du SERVEUR (découvert à l'exécution, lot 3), il n'est
+ * donc pas énumérable ici.
+ *
+ * ⚠️ La capacité `mcp` les ouvre par PRÉFIXE (`OUTILS_DES_CAPACITES.mcp.prefixes`) :
+ * les énumérer dans `custom` aurait obligé à connaître les serveurs au moment de
+ * compiler la politique d'outils.
+ */
+export type McpToolName = `mcp_${string}`;
+
+/** Outils custom à nom FIXE (tous SAUF les outils MCP, au nom dynamique). */
+export type CustomToolNameFixe =
   | DelegateToolName
   | ExecutionToolName
   | ScreenshotToolName
@@ -259,6 +278,9 @@ export type CustomToolName =
   | FileReadToolName
   | ImageToolName
   | ConsigneToolName;
+
+/** Tous les noms d'outils custom, par catégorie (garde-fou testable). */
+export type CustomToolName = CustomToolNameFixe | McpToolName;
 
 export interface ToolPolicyEntry {
   readonly role: LlmRole;
@@ -529,6 +551,15 @@ export interface CapaciteOutils {
   readonly builtins: readonly BuiltinToolName[];
   /** Outils custom ouverts par la capacité (sous-ensemble de `CustomToolName`). */
   readonly custom: readonly CustomToolName[];
+  /**
+   * PRÉFIXES d'outils ouverts par la capacité, pour les outils dont le nom n'est
+   * pas connu à la compilation (aujourd'hui : `mcp_` seul).
+   *
+   * ⚠️ Un préfixe n'est PAS un joker : il n'ouvre que les noms qui COMMENCENT
+   * par lui. Sans cette liste, les outils MCP seraient, soit énumérés (impossible,
+   * les serveurs ne sont pas connus du code), soit refusés en bloc.
+   */
+  readonly prefixes?: readonly string[];
 }
 
 /**
@@ -607,6 +638,19 @@ export const OUTILS_DES_CAPACITES: Readonly<Record<CapaciteBot, CapaciteOutils>>
     builtins: [...READ_ONLY_TOOLS],
     custom: [],
   },
+  /**
+   * Serveurs MCP déclarés par le bot (`mcp.serveurs`) : leurs outils, nommés
+   * `mcp_<serveur>_<outil>`, sont ouverts par PRÉFIXE.
+   *
+   * ⚠️ La capacité ne fait qu'AUTORISER : aucun outil MCP n'est enregistré par
+   * ce lot (c'est le lot 3), et un bot sans `mcp` n'en obtient ZÉRO, même si un
+   * serveur est déclaré (`filtrerSelonCapacites`, fail-closed).
+   */
+  mcp: {
+    builtins: [],
+    custom: [],
+    prefixes: [PREFIXE_OUTIL_MCP],
+  },
 };
 
 /**
@@ -629,6 +673,9 @@ export function capaciteDeLOutil(outil: string): CapaciteBot | undefined {
   for (const capacite of Object.keys(OUTILS_DES_CAPACITES) as CapaciteBot[]) {
     const entree = OUTILS_DES_CAPACITES[capacite];
     if (entree.custom.includes(outil as CustomToolName)) return capacite;
+    // ⚠️ Les PRÉFIXES comptent : sans cette ligne, un outil MCP (`mcp_x_y`)
+    // n'aurait aucune capacité nommable dans les messages de refus.
+    if ((entree.prefixes ?? []).some((prefixe) => outil.startsWith(prefixe))) return capacite;
   }
   return undefined;
 }
@@ -639,6 +686,7 @@ export function filtrerSelonCapacites(
 ): string[] {
   if (capacites === undefined) return [...tools];
   const autorises = new Set<string>();
+  const prefixes: string[] = [];
   for (const capacite of capacites) {
     const entree: CapaciteOutils | undefined = OUTILS_DES_CAPACITES[capacite];
     // ⚠️ Une capacité inconnue n'ouvre RIEN (fail-closed) : le registre la refuse
@@ -647,8 +695,13 @@ export function filtrerSelonCapacites(
     if (entree === undefined) continue;
     for (const outil of entree.builtins) autorises.add(outil);
     for (const outil of entree.custom) autorises.add(outil);
+    for (const prefixe of entree.prefixes ?? []) prefixes.push(prefixe);
   }
-  return tools.filter((tool) => autorises.has(tool));
+  // ⚠️ FAIL-CLOSED : un outil hors de la liste ET hors des préfixes ouverts est
+  // REFUSÉ. Un bot sans la capacité `mcp` obtient donc ZÉRO outil `mcp_*`.
+  return tools.filter(
+    (tool) => autorises.has(tool) || prefixes.some((prefixe) => tool.startsWith(prefixe)),
+  );
 }
 
 export const TOOL_POLICY: Readonly<Record<LlmRole, ToolPolicyEntry>> = {
@@ -910,6 +963,19 @@ export interface ToolAllowlistOptions {
    * choisit pas ses propres pouvoirs.
    */
   capacites?: readonly CapaciteBot[];
+  /**
+   * OUTILS MCP DÉCOUVERTS AU DÉMARRAGE de l'host (`mcp_<serveur>_<outil>`,
+   * `src/mcp/decouverte.ts`).
+   *
+   * ⚠️ Les noms viennent du SERVEUR : ils ne peuvent pas figurer dans une table
+   * statique. Le câblage (`src/index.ts`) les lit dans la découverte faite au
+   * démarrage — JAMAIS pendant un tour — et les pousse ici. Ils passent ensuite
+   * par `filtrerSelonCapacites` comme tous les autres : un bot sans la capacité
+   * `mcp` obtient ZÉRO outil `mcp_*`, même si la liste en contient.
+   *
+   * Absent / vide ⇒ aucun outil MCP (défaut : host de test, mode sans discovery).
+   */
+  outilsMcp?: readonly string[];
 }
 
 /**
@@ -1012,6 +1078,10 @@ export function toolAllowlist(
   if (imagesEnabled) {
     tools.push(...entry.images);
   }
+  // ⚠️ OUTILS MCP : noms DYNAMIQUES, découverts au démarrage de l'host. Poussés
+  // tels quels, puis filtrés par les capacités juste en dessous (un bot sans
+  // `mcp` n'en garde AUCUN).
+  tools.push(...(options.outilsMcp ?? []));
   // ⚠️ DERNIER mot : les CAPACITÉS. Une seule règle (`allowlistFinale = allowlist
   // ∩ OUTILS_DES_CAPACITES`), un seul endroit. Une capacité ne peut que RETIRER :
   // tout ce qui n'est pas ouvert par les capacités du bot disparaît, y compris ce
@@ -1051,9 +1121,13 @@ export type ChatOriginMode = "local" | "mattermost" | "discord";
  *    une pièce jointe, publier un message dans un canal suivi, envoyer un
  *    fichier déjà rattaché) ;
  *  - `jamais`   → toujours REFUSÉ en distant : exige une approbation humaine (ou
- *    une saisie), qui ne peut pas être donnée depuis un canal.
+ *    une saisie), qui ne peut pas être donnée depuis un canal ;
+ *  - `mcp`     → groupe DÉDIÉ aux outils des serveurs MCP (`mcp_<serveur>_<outil>`).
+ *    Aucun réglage distant ne l'ouvre AUJOURD'HUI : un outil MCP n'est donc
+ *    jamais offert depuis un canal (fail-closed). Un réglage dédié pourra le
+ *    nommer séparément sans rouvrir les groupes existants.
  */
-export type RemoteToolGroup = "agents" | "outils" | "toujours" | "jamais";
+export type RemoteToolGroup = "agents" | "outils" | "toujours" | "jamais" | "mcp";
 
 /**
  * CLASSEMENT EXHAUSTIF des outils custom : un outil = un groupe, JAMAIS deux.
@@ -1062,6 +1136,11 @@ export type RemoteToolGroup = "agents" | "outils" | "toujours" | "jamais";
  * outil à `CustomToolName` sans le classer ici ne compile plus. Un outil non
  * classé deviendrait sinon invisible (ou silencieusement disponible) dans tous
  * les runs distants — et personne ne s'en apercevrait.
+ *
+ * ⚠️ Les outils MCP (`mcp_<serveur>_<outil>`) ne sont pas énumérables : leur nom
+ * vient du SERVEUR. La garde de compilation porte donc sur `CustomToolNameFixe`
+ * (tous les noms écrits à la main) et `remoteToolGroup` classe les `mcp_*` dans
+ * le groupe DÉDIÉ `mcp` par PRÉFIXE — aucun trou, aucune énumération inventée.
  *
  * ⚠️ `lister_secrets` est dans `agents` — DÉCISION JUSTIFIÉE : il ne touche à
  * aucune machine (il lit des NOMS dans le coffre de Yuki, jamais une valeur),
@@ -1084,7 +1163,7 @@ export type RemoteToolGroup = "agents" | "outils" | "toujours" | "jamais";
  * conversation COURANTE) : il ne sort pas du fil où Yuki répond, donc aucun réglage
  * d'accès distant n'a de sens pour lui.
  */
-export const REMOTE_TOOL_GROUP_OF: Readonly<Record<CustomToolName, RemoteToolGroup>> = {
+export const REMOTE_TOOL_GROUP_OF: Readonly<Record<CustomToolNameFixe, RemoteToolGroup>> = {
   // ── groupe AGENTS (`chat.remoteAgents`) ────────────────────────────────
   delegate: "agents",
   job_status: "agents",
@@ -1143,12 +1222,19 @@ export const REMOTE_TOOL_GROUP_OF: Readonly<Record<CustomToolName, RemoteToolGro
 /** Noms classés dans `groupe`, dans l'ordre de la table (déterministe, testable). */
 function nomsDuGroupe(groupe: RemoteToolGroup): CustomToolName[] {
   return (Object.keys(REMOTE_TOOL_GROUP_OF) as CustomToolName[]).filter(
-    (nom) => REMOTE_TOOL_GROUP_OF[nom] === groupe,
+    (nom) => REMOTE_TOOL_GROUP_OF[nom as CustomToolNameFixe] === groupe,
   );
 }
 
-/** Groupe d'un outil distant, ou `undefined` si ce n'est pas un outil custom. */
+/**
+ * Groupe d'un outil distant, ou `undefined` si ce n'est pas un outil custom.
+ *
+ * ⚠️ Les outils MCP (nom DYNAMIQUE `mcp_<serveur>_<outil>`) sont classés par
+ * PRÉFIXE dans le groupe dédié `mcp`, qui n'est ouvert par AUCUN réglage
+ * distant : un canal ne peut donc jamais appeler un outil MCP aujourd'hui.
+ */
 export function remoteToolGroup(nom: string): RemoteToolGroup | undefined {
+  if (nom.startsWith(PREFIXE_OUTIL_MCP)) return "mcp";
   return (REMOTE_TOOL_GROUP_OF as Record<string, RemoteToolGroup | undefined>)[nom];
 }
 
@@ -1315,9 +1401,36 @@ export const LONG_RUNNING_TOOLS: readonly LongRunningTool[] = [
   },
 ];
 
-/** Fiche de l'outil long nommé (`undefined` s'il n'est pas déclaré long). */
+/**
+ * Fiche de l'outil long nommé (`undefined` s'il n'est pas déclaré long).
+ *
+ * ⚠️ DEUX SOURCES, UNE SEULE RÈGLE :
+ *  - les outils MAISON, écrits dans `LONG_RUNNING_TOOLS` (nom FIXE, borne
+ *    mesurée avec sa source) ;
+ *  - les outils MCP (`mcp_<serveur>_<outil>`), dont le nom vient du SERVEUR et
+ *    ne peut donc pas figurer dans une liste statique : ils sont reconnus par
+ *    PRÉFIXE (`PREFIXE_OUTIL_MCP`). Leur borne est celle du client
+ *    (`DELAI_APPEL_OUTIL_MCP_MS` = 150 s, `src/mcp/decouverte.ts:53`), qui
+ *    couvre le plafond absolu de 120 s côté serveur (`aih/mcp_shell.py`,
+ *    `DELAI_PLATEFOND`).
+ *
+ * ⚠️ SANS CE PRÉFIXE, un `shell_run` de 120 s appelé depuis un canal serait
+ * coupé à 90 s (`CHAT_REPLY_TIMEOUT_MS`) : la borne du tour ne serait jamais
+ * relevée, exactement le défaut du 2026-11-02.
+ */
 export function longRunningTool(name: string): LongRunningTool | undefined {
-  return LONG_RUNNING_TOOLS.find((tool) => tool.name === name);
+  const declare = LONG_RUNNING_TOOLS.find((tool) => tool.name === name);
+  if (declare !== undefined) return declare;
+  if (name.startsWith(PREFIXE_OUTIL_MCP)) {
+    return {
+      name: name as CustomToolName,
+      seconds: BORNE_OUTIL_MCP_SECONDES,
+      source:
+        "src/mcp/decouverte.ts:53 (DELAI_APPEL_OUTIL_MCP_MS = 150_000 ; " +
+        "plafond serveur 120 s, aih/mcp_shell.py DELAI_PLATEFOND)",
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -1483,6 +1596,11 @@ export function toolAllowlistForChat(
     if (groupe === "agents" && !chat.remoteAgents) continue;
     if (groupe === "outils" && !chat.remoteTools) continue;
     if (groupe === "jamais") continue;
+    // ⚠️ GROUPE DÉDIÉ `mcp` : aucun réglage distant ne l'ouvre. Un outil MCP
+    // pourra toujours être appelé en LOCAL (selon les capacités du bot), jamais
+    // depuis un canal — sans quoi un serveur MCP externe serait joignable
+    // depuis Mattermost sans qu'aucune case ait été cochée pour ça.
+    if (groupe === "mcp") continue;
     autorises.add(tool);
   }
   // ⚠️ SOCLE `toujours` : poussé INDÉPENDAMMENT des options du rôle, parce que le

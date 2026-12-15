@@ -121,12 +121,33 @@ const ARGS_MAX_CHARS = 1500;
 const RESULT_MAX_CHARS = 4000;
 
 /**
+ * Préfixe des outils venus d'un SERVEUR MCP (`mcp_<serveur>_<outil>`).
+ * ⚠️ Miroir de `PREFIXE_OUTIL_MCP` (`src/llm/tool-policy.ts`) : c'est la seule
+ * marque qui distingue un outil MCP d'un outil maison dans les trames
+ * `tool_call` / `tool_result` (elles ne portent que le nom de l'outil).
+ */
+export const PREFIXE_LIBELLE_MCP = "mcp_";
+
+/**
  * Libellé AFFICHÉ d'un outil : sa traduction courte, sinon son nom technique.
+ *
+ * ⚠️ Un outil MCP n'a PAS de traduction écrite à la main — son nom vient du
+ * serveur (`mcp_<serveur>_<outil>`, découvert au démarrage) et la pastille
+ * n'afficherait qu'un identifiant technique (`mcp_comfy_local_creer_image`).
+ * On rend donc la même information en LISIBLE : « MCP · comfy local creer image ».
+ * Les parties ne sont PAS coupées en serveur/outil : le nom exposé ne dit pas
+ * où s'arrête le serveur (`_` est un séparateur dans les deux).
+ *
  * @param {string} name nom technique de l'appel
  * @returns {string}
  */
 export function toolChipLabel(name) {
-  return HolafChatToolChip.shortToolLabel(name, TOOL_SHORT_LABELS);
+  const brut = typeof name === "string" ? name.trim() : "";
+  if (brut.startsWith(PREFIXE_LIBELLE_MCP)) {
+    const reste = brut.slice(PREFIXE_LIBELLE_MCP.length).replace(/_+/gu, " ").trim();
+    return reste === "" ? "Outil MCP" : `MCP · ${reste}`;
+  }
+  return HolafChatToolChip.shortToolLabel(brut, TOOL_SHORT_LABELS);
 }
 
 /**

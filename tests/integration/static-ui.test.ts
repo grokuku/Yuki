@@ -44,7 +44,7 @@ const comfyDir = mkdtempSync(join(tmpdir(), "yuki-static-ui-comfy-"));
 /**
  * ⚠️ DEUX PAGES depuis le sous-lot 1b-4 (scission Instance / Bot) :
  *   - `/config` = les réglages COMMUNS (9 onglets depuis le catalogue du lot A) ;
- *   - `/bots`   = les réglages d'UN bot (7 onglets, `?b=<slug>`).
+ *   - `/bots`   = les réglages d'UN bot (8 onglets, `?b=<slug>`).
  *
  * ⚠️ GARDE MODIFIÉE (2026-11-19, LOT A « catalogue de fournisseurs et de
  * modèles ») : l'onglet « Catalogue » a été AJOUTÉ à la page Instance (9 et 7
@@ -261,7 +261,7 @@ describe("UI statique servie par le gateway", () => {
     expect(body).not.toMatch(/\sstyle=/);
   });
 
-  it("la page BOT (/bots) est servie avec les mêmes gardes et 7 onglets", async () => {
+  it("la page BOT (/bots) est servie avec les mêmes gardes et 8 onglets", async () => {
     const response = await fetch(`${baseUrl}/bots`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/html");
@@ -275,9 +275,11 @@ describe("UI statique servie par le gateway", () => {
     expect(body).toContain('data-config-page="bot"');
     expect(body).toContain("/ui/config.js");
 
-    // Les 7 libellés de la page BOT, dans l'ordre.
+    // Les 8 libellés de la page BOT, dans l'ordre.
     // ⚠️ « Prompts » est NOUVEAU (2026-11-14) : la mécanique du prompt est
     // SÉPARÉE de ce que l'utilisateur demande (personnalité, consignes, faits).
+    // ⚠️ « MCP » est NOUVEAU (2026-12-15, lot 2) : serveurs MCP d'un bot et leur
+    // jeton de coffre (`mcp-bot.js`).
     const tabLabels = [...body.matchAll(/<button[^>]*role="tab"[^>]*>\s*([^<]+)/g)].map((m) => m[1].trim());
     expect(tabLabels).toEqual([
       "Général",
@@ -287,9 +289,10 @@ describe("UI statique servie par le gateway", () => {
       "Mémoire",
       "Plateformes",
       "Déclencheurs",
+      "MCP",
     ]);
-    expect([...body.matchAll(/role="tab"/g)].length).toBe(7);
-    expect([...body.matchAll(/role="tabpanel"/g)].length).toBe(7);
+    expect([...body.matchAll(/role="tab"/g)].length).toBe(8);
+    expect([...body.matchAll(/role="tabpanel"/g)].length).toBe(8);
 
     // Sélecteur de bot : plus de `<select>` (lot 37, la barre du haut choisit) ;
     // le nom du bot édité et le bouton d'ajout restent.
@@ -300,7 +303,7 @@ describe("UI statique servie par le gateway", () => {
     // d'INSTANCE, il vit dans `config.html`). L'onglet « Personnalité » d'un bot
     // ne porte QUE le conteneur de champs `group-personnalite` : il est donc
     // identique pour TOUS les bots.
-    for (const id of ["bot-general-root", "voices-root", "chat-root", "sources-root"]) {
+    for (const id of ["bot-general-root", "voices-root", "chat-root", "sources-root", "mcp-root"]) {
       expect(body, id).toContain(`id="${id}"`);
     }
     expect(body).not.toContain('id="personality-root"');

@@ -168,6 +168,17 @@ describe("libellés d'outils", () => {
     }
   });
 
+  it("un outil MCP n'affiche jamais son nom TECHNIQUE brut (lot 3)", () => {
+    // ⚠️ Le nom vient du SERVEUR (`mcp_<serveur>_<outil>`) : aucune traduction
+    // écrite à la main ne peut l'énumérer. Le libellé reste lisible sans jamais
+    // être vide, même pour un nom dégénéré.
+    expect(toolChipLabel("mcp_comfy_local_creer_image")).toBe("MCP · comfy local creer image");
+    expect(toolChipLabel("mcp_comfy_local_creer_image")).not.toBe("mcp_comfy_local_creer_image");
+    expect(toolChipLabel("mcp_")).toBe("Outil MCP");
+    // Les outils maison ne sont pas touchés par la règle de préfixe.
+    expect(toolChipLabel("lire_fichier")).toBe("Lecture");
+  });
+
   it("compose le détail : arguments, résultat, échec", () => {
     const detail = toolChipDetail([
       { name: "lire_fichier", args: '{"path":"a.txt"}', result: "contenu" },

@@ -41,8 +41,8 @@
  * Onglets de chaque page, dans l'ordre d'affichage.
  *
  * ⚠️ L'ordre et les libellés sont VERROUILLÉS par des tests (9 onglets pour
- * l'Instance depuis le catalogue du lot A, 7 pour un Bot) : ce sont eux que
- * lisent les utilisateurs et les harnais E2E.
+ * l'Instance depuis le catalogue du lot A, 8 pour un Bot depuis l'onglet MCP) :
+ * ce sont eux que lisent les utilisateurs et les harnais E2E.
  *
  * ⚠️ DÉCISION UTILISATEUR (2026-11-14) — SÉPARER CE QUE DEMANDE L'UTILISATEUR DE
  * LA MÉCANIQUE : l'onglet « Personnalité » d'un bot porte la personnalité, les
@@ -103,6 +103,12 @@ export const PAGES = {
       { id: "memoire", libelle: "Mémoire" },
       { id: "plateformes", libelle: "Plateformes" },
       { id: "declencheurs", libelle: "Déclencheurs" },
+      // ⚠️ ONGLET « MCP » (lot 2, 2026-12-15) : les SERVEURS MCP d'un bot
+      // (`mcp.serveurs`, portée `bot`) et leur jeton de coffre
+      // (`YUKI_MCP_<BOT>__<SERVEUR>`), montés par `public/ui/mcp-bot.js`.
+      // ⚠️ La case de la CAPACITÉ `mcp` n'est PAS ici : une seule case par
+      // capacité, dans « Général » (sinon deux contrôles écriraient la même clé).
+      { id: "mcp", libelle: "MCP" },
     ],
   },
 };
@@ -390,6 +396,14 @@ export const CAPACITES_PAGE = [
     id: "builtins",
     libelle: "Outils de développement",
     aide: "Ouvrir read, ls, grep et find sur le volume de travail.",
+  },
+  // ⚠️ CAPACITÉ `mcp` (lot 2) : elle ouvre les outils des SERVEURS MCP déclarés
+  // par le bot (onglet « MCP » de sa page). Décochée par défaut, comme les
+  // autres : un serveur déclaré sans cette case n'ouvre AUCUN outil.
+  {
+    id: "mcp",
+    libelle: "Serveurs MCP",
+    aide: "Appeler les outils des serveurs MCP déclarés pour ce bot dans l'onglet MCP.",
   },
 ];
 

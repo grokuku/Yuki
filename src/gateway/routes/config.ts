@@ -39,6 +39,12 @@ import {
 } from "../../bots/registry.js";
 import type { EtatExecutionBot, ExecutionBots } from "../../bots/execution.js";
 import {
+  DELAI_DECOUVERTE_MCP_MS,
+  lireServeursMcp,
+  type EtatServeurMcp,
+  type ResultatTestServeurMcp,
+} from "../../mcp/decouverte.js";
+import {
   AdminBotError,
   RETENTION_ARCHIVES_JOURS,
   compterDonneesBot,
@@ -157,6 +163,33 @@ export interface ConfigApiDeps {
    * modèle. Absent ⇒ l'UI n'affiche aucune liste (jamais une liste inventée).
    */
   outilsEffectifs?: (botId: string) => readonly string[];
+  /**
+   * ⚠️ LOT 3 (MCP) — ÉTAT DE LA DÉCOUVERTE DES SERVEURS MCP d'un bot, tel qu'il
+   * a été observé AU DÉMARRAGE (succès, outils annoncés, ou cause de l'échec).
+   *
+   * C'est le seul moyen pour l'utilisateur de voir POURQUOI un outil `mcp_*`
+   * manque (jeton absent, serveur injoignable, 401, 503). Absent ⇒ la route
+   * `GET /api/bots/<id>/mcp` répond `409 mcp_etat_indisponible` (jamais un état
+   * vide qui laisserait croire à « aucun serveur déclaré »).
+   *
+   * ⚠️ AUCUNE valeur de jeton n'y figure : `EtatServeurMcp` ne porte que le nom
+   * du serveur, son URL, ses outils et la cause de son échec.
+   */
+  etatMcp?: (botId: string) => readonly EtatServeurMcp[] | undefined;
+  /**
+   * ⚠️ LOT 4 (MCP) — TESTER un serveur MCP déclaré (`initialize` + `tools/list`),
+   * à la demande, SANS dépendre de l'état du host : la fonction crée son propre
+   * client à partir de l'URL déclarée et du jeton du coffre.
+   *
+   * Bornée en durée (`DELAI_DECOUVERTE_MCP_MS`), elle ne rejette jamais et ne
+   * renvoie JAMAIS le jeton (`ResultatTestServeurMcp` n'a pas de champ pour lui).
+   * Absent ⇒ la route répond `503 mcp_test_indisponible` (jamais un faux succès).
+   */
+  testerMcp?: (input: {
+    botId: string;
+    nom: string;
+    url: string;
+  }) => Promise<ResultatTestServeurMcp>;
   /**
    * ⚠️ PERSONNALITÉ EFFECTIVE d'un bot (LECTURE SEULE) : le texte RÉELLEMENT
    * composé dans son prompt, avec sa PROVENANCE (`bot` = valeur enregistrée,
@@ -1455,6 +1488,193 @@ function handleBotDonnees(deps: ConfigApiDeps, botId: string): ConfigHttpRespons
   });
 }
 
+/**
+ * `GET /api/bots/<id>/mcp` — ÉTAT de la découverte des serveurs MCP du bot.
+ *
+ * ⚠️ LECTURE SEULE et SANS APPEL RÉSEAU : la découverte a eu lieu au démarrage de
+ * l'host (`src/mcp/preparation.ts`), elle seule fait foi. Cette route dit donc ce
+ * que le bot a RÉELLEMENT obtenu : serveurs OK avec leurs outils `mcp_*`, et pour
+ * les autres la CAUSE de l'échec (`not_configured` = jeton absent du coffre,
+ * `unauthorized` = 401, `server_unavailable` = 503, `unreachable` = injoignable,
+ * `timeout` = pas de réponse dans le délai de découverte).
+ *
+ * ⚠️ La capacité `mcp` est rendue À PART (`capacite`) : un bot sans elle a ZÉRO
+ * outil `mcp_*` MÊME si un serveur est déclaré — et l'interface doit pouvoir le
+ * dire sans laisser croire à une panne.
+ */
+function handleBotMcp(deps: ConfigApiDeps, botId: string): ConfigHttpResponse {
+  const etat = deps.etatMcp?.(botId);
+  if (etat === undefined) {
+    return json(409, {
+      error: "mcp_etat_indisponible",
+      code: "mcp_etat_indisponible",
+      message:
+        "État MCP indisponible : cette instance n'a pas de découverte MCP au " +
+        "démarrage.",
+    });
+  }
+  const bot = botDemande(deps, botId);
+  return json(200, {
+    bot: { id: botId },
+    // ⚠️ `capacite` = la seule interruptrice des outils `mcp_*`.
+    capacite: bot === null ? null : bot.capacites.includes("mcp"),
+    serveurs: etat.map((serveur) => ({
+      nom: serveur.nom,
+      url: serveur.url,
+      ok: serveur.ok,
+      outils: [...serveur.outils],
+      ...(serveur.code !== undefined ? { code: serveur.code } : {}),
+      ...(serveur.erreur !== undefined ? { erreur: serveur.erreur } : {}),
+    })),
+    outils: etat.flatMap((serveur) => [...serveur.outils]),
+  });
+}
+
+/**
+ * Marge au-dessus du délai de DÉCOUVERTE : le test d'un serveur réutilise le
+ * même sondage borné (15 s). Cette borne-ci n'est qu'un FILET côté route — un
+ * port qui ne rendrait jamais la main ne doit pas pendre la requête HTTP.
+ *
+ * ⚠️ Ce n'est PAS un réglage : c'est une constante dérivée du délai de
+ * découverte, il n'y a donc rien à éditer dans l'interface.
+ */
+const DELAI_TEST_MCP_ROUTE_MS = DELAI_DECOUVERTE_MCP_MS + 5_000;
+
+/** Borne une promesse : rend `null` si elle ne s'est pas résolue dans le délai. */
+async function avecDelai<T>(promesse: Promise<T>, delaiMs: number): Promise<T | null> {
+  let minuteur: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promesse,
+      new Promise<null>((resoudre) => {
+        minuteur = setTimeout(() => resoudre(null), delaiMs);
+      }),
+    ]);
+  } finally {
+    if (minuteur !== undefined) clearTimeout(minuteur);
+  }
+}
+
+/**
+ * `POST /api/bots/<id>/mcp/test` — TESTE UN serveur MCP DÉCLARÉ du bot.
+ *
+ * Corps : `{ "nom": "<nom du serveur déclaré>" }`.
+ *
+ * ⚠️ L'URL testée est CELLE QUI EST DÉCLARÉE pour ce bot (`mcp.serveurs`) : le
+ * corps ne choisit qu'un NOM, jamais une destination — cette route ne peut pas
+ * devenir un proxy vers une URL arbitraire.
+ *
+ * ⚠️ INDÉPENDANT DE L'ÉTAT DU HOST : le test crée son propre client (jeton du
+ * coffre) et n'écrit NI la découverte de démarrage NI l'allowlist. Il marche donc
+ * que le serveur ait été joint au démarrage ou non, sans redémarrage.
+ *
+ * ⚠️ RÉPONSE CONSTRUITE CHAMP PAR CHAMP : le jeton n'y figure JAMAIS (aucun
+ * `...resultat`), et le message d'échec est celui du client, qui masque le jeton.
+ * Toujours `200` (sauf refus d'entrée) : l'échec de joignabilité est un RÉSULTAT.
+ */
+async function handleBotMcpTest(
+  input: ConfigRequestInput,
+  botId: string,
+): Promise<ConfigHttpResponse> {
+  const guard = guardWrite(input);
+  if (guard) return guard;
+  const deps = input.deps;
+  const tester = deps.testerMcp;
+  if (tester === undefined) {
+    return json(503, {
+      error: "mcp_test_indisponible",
+      code: "mcp_test_indisponible",
+      message:
+        "Test MCP indisponible : cette instance n'a pas de client MCP côté serveur.",
+    });
+  }
+  const corps = lireCorpsObjet(input.body);
+  if (!corps.ok) return corps.response;
+  const nom = typeof corps.value["nom"] === "string" ? corps.value["nom"].trim() : "";
+  if (nom === "") {
+    return json(400, {
+      error: "invalid_body",
+      code: "invalid_body",
+      message: "Le corps doit porter { \"nom\": \"<serveur déclaré>\" }.",
+      fields: [{ path: "nom", code: "required", message: "Nom du serveur MCP attendu." }],
+    });
+  }
+  // ⚠️ `mcp.serveurs` est une feuille VALEUR (liste JSON) : `value` n'existe pas
+  // sur une feuille secrète, d'où le garde de type (jamais un cast).
+  const champ = deps.runtime.snapshotPour(botId).fields["mcp.serveurs"];
+  const serveurs = lireServeursMcp(champ !== undefined && "value" in champ ? champ.value : undefined);
+  const serveur = serveurs.find((entree) => entree.nom === nom);
+  if (serveur === undefined) {
+    return json(404, {
+      error: "serveur_mcp_inconnu",
+      code: "serveur_mcp_inconnu",
+      botId,
+      nom,
+      message:
+        `Aucun serveur MCP nommé « ${nom} » n'est déclaré pour ce bot : ` +
+        "enregistrez-le (onglet « MCP ») avant de le tester.",
+    });
+  }
+
+  const debut = Date.now();
+  let resultat: ResultatTestServeurMcp;
+  try {
+    const obtenu = await avecDelai(
+      tester({ botId, nom: serveur.nom, url: serveur.url }),
+      DELAI_TEST_MCP_ROUTE_MS,
+    );
+    resultat =
+      obtenu ?? {
+        nom: serveur.nom,
+        url: serveur.url,
+        joignable: false,
+        ok: false,
+        outils: [],
+        nombre: 0,
+        code: "timeout",
+        erreur:
+          "Le serveur MCP n'a pas répondu dans le délai du test " +
+          `(${Math.round(DELAI_TEST_MCP_ROUTE_MS / 1000)} s).`,
+      };
+  } catch (error) {
+    // ⚠️ Cause inattendue : on la NOMME (jamais de cause inventée, jamais un jeton).
+    resultat = {
+      nom: serveur.nom,
+      url: serveur.url,
+      joignable: false,
+      ok: false,
+      outils: [],
+      nombre: 0,
+      code: "unreachable",
+      erreur: `Le test du serveur MCP a échoué : ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
+
+  deps.logger.info("mcp.test.route", {
+    bot: botId,
+    serveur: serveur.nom,
+    joignable: resultat.joignable === true,
+    ok: resultat.ok === true,
+    outils: resultat.nombre,
+    ...(resultat.code !== undefined ? { code: resultat.code } : {}),
+    duree_ms: Date.now() - debut,
+    flow: configWriteFlow(input.headers),
+  });
+  return json(200, {
+    bot: { id: botId },
+    serveur: { nom: serveur.nom, url: serveur.url },
+    joignable: resultat.joignable === true,
+    ok: resultat.ok === true,
+    nombre: resultat.nombre,
+    outils: [...resultat.outils],
+    ...(resultat.code !== undefined ? { code: resultat.code } : {}),
+    ...(resultat.erreur !== undefined ? { erreur: resultat.erreur } : {}),
+    dureeMs: Date.now() - debut,
+  });
+}
+
 /** Vue d'un bot pour les réponses d'administration (même forme que la liste). */
 function listingDe(bot: BotRecord): BotListing {
   return {
@@ -1466,11 +1686,16 @@ function listingDe(bot: BotRecord): BotListing {
   };
 }
 
-/** Chemin `/api/bots/<id>[/donnees|/actif]` → identifiant + suffixe, ou `null`. */
+/** Chemin `/api/bots/<id>[/donnees|/actif|/plateformes|/mcp|/mcp/test]` → identifiant + suffixe, ou `null`. */
 function botRacineOfPath(
   path: string,
-): { botId: string; suffixe: "" | "donnees" | "actif" | "plateformes" } | null {
-  const match = /^\/api\/bots\/([^/]+)(\/(donnees|actif|plateformes))?$/.exec(path);
+): {
+  botId: string;
+  suffixe: "" | "donnees" | "actif" | "plateformes" | "mcp" | "mcp/test";
+} | null {
+  // ⚠️ `mcp/test` est testé AVANT `mcp` dans l'alternance : sinon le préfixe
+  // `mcp` serait retenu et `$` refuserait le reste du chemin.
+  const match = /^\/api\/bots\/([^/]+)(\/(donnees|actif|plateformes|mcp\/test|mcp))?$/.exec(path);
   if (!match) return null;
   let botId: string;
   try {
@@ -1488,7 +1713,11 @@ function botRacineOfPath(
           ? "actif"
           : suffixe === "plateformes"
             ? "plateformes"
-            : "",
+            : suffixe === "mcp/test"
+              ? "mcp/test"
+              : suffixe === "mcp"
+                ? "mcp"
+                : "",
   };
 }
 
@@ -1713,6 +1942,22 @@ export async function handleConfigRequest(
     // interroge la plateforme et écrit dans le miroir).
     if (racine.suffixe === "plateformes") {
       if (method === "POST") return handleBotPlateformes(input.deps, racine.botId);
+      return json(405, { error: "method_not_allowed", method });
+    }
+    // ⚠️ LOT 3 (MCP) : ÉTAT de la découverte des serveurs MCP du bot (LECTURE
+    // SEULE — aucune requête n'est émise vers un serveur : la découverte a eu
+    // lieu au démarrage, et elle seule fait foi).
+    if (racine.suffixe === "mcp") {
+      if (method === "GET" || method === "HEAD") {
+        return handleBotMcp(input.deps, racine.botId);
+      }
+      return json(405, { error: "method_not_allowed", method });
+    }
+    // ⚠️ LOT 4 (MCP) : TEST d'un serveur déclaré (`initialize` + `tools/list`),
+    // à la demande. `POST` seulement : elle ÉMET une requête réseau vers le
+    // serveur déclaré (une lecture ne doit jamais en émettre).
+    if (racine.suffixe === "mcp/test") {
+      if (method === "POST") return handleBotMcpTest(input, racine.botId);
       return json(405, { error: "method_not_allowed", method });
     }
     // ⚠️ ON/OFF d'un bot (lot 36, L2) : `actif` = « doit tourner ».

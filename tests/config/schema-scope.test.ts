@@ -67,7 +67,11 @@ describe("① la table des clés", () => {
   // quand aucun des deux ne voit d'image) et le modèle de vision DÉDIÉ ajoute
   // `llm.vision.baseUrl`, `llm.vision.model`, `llm.vision.thinking` et
   // `llm.vision.apiKey` (-1 +4 = 97). Portée `instance` : capacité de MODÈLE.
-  it("déclare EXACTEMENT 90 clés (aucune ajoutée ni perdue en silence)", () => {
+  it("déclare EXACTEMENT 91 clés (aucune ajoutée ni perdue en silence)", () => {
+    // ⚠️ GARDE RÉVISÉE (« 90 → 91 clés ») le 2026-12-15 — LOT 2 MCP :
+    // `mcp.serveurs` (liste des serveurs MCP d'UN bot, portée `bot`) est AJOUTÉE.
+    // Le compte reste EXACT : aucune autre clé n'a bougé.
+    //
     // ⚠️ GARDE RÉVISÉE (« 103 → 90 clés ») le 2026-11-19 — LOT B du catalogue :
     //  - les SEIZE réglages par rôle (`llm.light.*` ×6, `llm.heavy.*` ×6,
     //    `llm.vision.*` ×4) sont RETIRÉS : un modèle est une entrée du catalogue,
@@ -77,8 +81,8 @@ describe("① la table des clés", () => {
     //    avec `llm.fournisseurs` / `llm.modeles` ;
     //  - SIX clés de SÉLECTION sont AJOUTÉES : `llm.defaut.light|heavy|vision`
     //    (instance) et `llm.bot.light|heavy|vision` (bot).
-    // 103 − 19 + 6 = 90.
-    expect(CONFIG_PATHS.length).toBe(90);
+    // 103 − 19 + 6 = 90, puis 90 + 1 (`mcp.serveurs`) = 91.
+    expect(CONFIG_PATHS.length).toBe(91);
     expect(CONFIG_PATHS.length).toBe(Object.keys(CONFIG_SCHEMA).length);
   });
 
@@ -152,13 +156,14 @@ describe("① la table des clés", () => {
    * (2026-11-16), puis le modèle de vision DÉDIÉ `llm.vision.*` la REMPLACE
    * (-1 +4). Bot et mixte inchangés : 73 / 19 / 5 = 97.
    */
-  it("répartition : 63 `instance` / 22 `bot` / 5 `mixte`", () => {
+  it("répartition : 63 `instance` / 23 `bot` / 5 `mixte`", () => {
     // ⚠️ GARDE RÉVISÉE (2026-11-19, LOT B) : instance 77 − 17 (16 réglages de
     // rôle + `llm.catalog`) + 3 (`llm.defaut.*`) = 63 ; bot 21 − 2
     // (`llm.selection.*`) + 3 (`llm.bot.*`) = 22 ; mixte inchangé (5).
+    // ⚠️ GARDE RÉVISÉE (2026-12-15, LOT 2 MCP) : bot 22 → 23 (`mcp.serveurs`).
     const compte = { instance: 0, bot: 0, mixte: 0 };
     for (const path of CONFIG_PATHS) compte[descriptor(path).scope] += 1;
-    expect(compte).toEqual({ instance: 63, bot: 22, mixte: 5 });
+    expect(compte).toEqual({ instance: 63, bot: 23, mixte: 5 });
   });
 
   it("les TROIS clés reclassées sont d'INSTANCE (classement validé)", () => {
@@ -356,7 +361,7 @@ describe("⑤ le bot actif de l'overlay", () => {
    * MODÈLE par bot (`llm.bot.light|heavy|vision`) remplacent les deux sélections
    * du catalogue externe (`llm.selection.*`).
    */
-  it("les 22 clés `bot` sont celles établies (plateformes, voix, mémoire, modèles du bot)", () => {
+  it("les 23 clés `bot` sont celles établies (plateformes, voix, mémoire, modèles du bot, MCP)", () => {
     const bot = CONFIG_PATHS.filter((path) => descriptor(path).scope === "bot");
     expect(bot.sort()).toEqual(
       [
@@ -375,6 +380,9 @@ describe("⑤ le bot actif de l'overlay", () => {
         "llm.bot.light",
         "llm.bot.heavy",
         "llm.bot.vision",
+        // ⚠️ LOT 2 MCP (2026-12-15) : la liste des serveurs MCP appartient à UN
+        // bot (nom + URL ; le jeton va au coffre, jamais ici).
+        "mcp.serveurs",
         "memory.enabled",
         "memory.extract.maxItems",
         "memory.extract.timeoutMs",

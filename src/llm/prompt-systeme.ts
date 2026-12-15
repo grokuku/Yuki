@@ -25,6 +25,8 @@
  * ⚠️ Aucun import SDK/typebox : données pures, testable sans SDK.
  */
 
+import { PREFIXE_NOM_OUTIL_MCP } from "../mcp/noms.js";
+
 /** Balise du bloc d'identité (nom du bot). */
 export const IDENTITY_TAG = "identite";
 /** Balise du bloc de personnalité (texte édité par l'utilisateur). */
@@ -103,9 +105,32 @@ export const PHRASES_OUTILS: Readonly<Record<string, string>> = {
 export const PHRASE_OUTIL_INCONNU =
   "Outil disponible dont la description n'est pas encore enregistrée.";
 
-/** Phrase d'un outil (repli explicite si sa description manque). */
+/**
+ * Phrase des OUTILS MCP (`mcp_<serveur>_<outil>`, lot 3).
+ *
+ * ⚠️ GÉNÉRIQUE PAR GROUPE, et c'est assumé : leurs noms viennent des SERVEURS
+ * déclarés par le bot et ne sont connus qu'au démarrage — aucune table écrite à
+ * la main ne peut les énumérer. La description RÉELLE de chaque outil (celle du
+ * serveur, reprise telle quelle dans sa définition d'outil) part au modèle avec
+ * l'outil ; ici, on dit seulement ce qu'est la famille et qu'elle obéit aux mêmes
+ * règles que les autres outils.
+ */
+export const PHRASE_OUTIL_MCP =
+  "Outil d'un serveur MCP déclaré pour ce bot (sa description exacte est celle " +
+  "que le serveur annonce, jointe à l'outil) : il s'appelle comme n'importe quel " +
+  "outil, avec les arguments attendus par son serveur.";
+
+/**
+ * Phrase d'un outil (repli explicite si sa description manque).
+ *
+ * ⚠️ Un outil MCP ne tombe JAMAIS sur `PHRASE_OUTIL_INCONNU` : le préfixe `mcp_`
+ * est reconnu (`src/mcp/noms.ts`), sinon la liste d'outils du prompt annoncerait
+ * « description pas encore enregistrée » pour un outil parfaitement décrit.
+ */
 export function phraseOutil(nom: string): string {
-  return PHRASES_OUTILS[nom] ?? PHRASE_OUTIL_INCONNU;
+  const enregistree = PHRASES_OUTILS[nom];
+  if (enregistree !== undefined) return enregistree;
+  return nom.startsWith(PREFIXE_NOM_OUTIL_MCP) ? PHRASE_OUTIL_MCP : PHRASE_OUTIL_INCONNU;
 }
 
 /** Rôle du prompt : le léger converse, le lourd exécute. */

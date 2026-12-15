@@ -135,3 +135,39 @@ describe("② capacities invalides — refusées, jamais ignorées", () => {
     expect(lireRegistreBots(cheminRegistreBots(stateDir))?.bots[0]?.capacites).toEqual(["envoi"]);
   });
 });
+
+/**
+ * LOT 2 (2026-12-15) — CAPACITÉ `mcp` AU REGISTRE.
+ *
+ * ⚠️ La capacité `mcp` est une capacité COMME LES AUTRES : déclarée dans
+ * `CAPACITES_BOT`, acceptée à l'écriture, restituée dans l'ordre canonique. Elle
+ * n'ouvre rien par elle-même : c'est `OUTILS_DES_CAPACITES`
+ * (`src/llm/tool-policy.ts`) qui en dérive les outils `mcp_*`.
+ */
+describe("⑤ capacité `mcp` (lot 2)", () => {
+  it("`mcp` figure dans la liste canonique des capacités", () => {
+    expect(CAPACITES_BOT).toContain("mcp");
+    // ⚠️ Placée EN DERNIER : l'ordre de `CAPACITES_BOT` est l'ordre d'affichage
+    // des cases à cocher (`CAPACITES_PAGE`, gardé par un test d'interface).
+    expect(CAPACITES_BOT[CAPACITES_BOT.length - 1]).toBe("mcp");
+  });
+
+  it("un bot neuf (`capacites: []`) ne porte PAS `mcp` : rien n'est ouvert par défaut", () => {
+    const { path } = banc();
+    ecrireBrut(path, [botBrut({ capacites: [] })]);
+    expect(lireRegistreBots(path)?.bots[0]?.capacites).toEqual([]);
+  });
+
+  it("`mcp` s'écrit et se relit, dans l'ordre canonique avec les autres", () => {
+    const { stateDir, path } = banc();
+    ecrireBrut(path, [botBrut({ capacites: ["mcp", "envoi"] })]);
+    const registre = lireRegistreBots(path);
+    expect(registre?.bots[0]?.capacites).toEqual(["envoi", "mcp"]);
+    if (!registre) return;
+    ecrireRegistreBots(path, registre);
+    expect(lireRegistreBots(cheminRegistreBots(stateDir))?.bots[0]?.capacites).toEqual([
+      "envoi",
+      "mcp",
+    ]);
+  });
+});

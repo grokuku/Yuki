@@ -27,6 +27,7 @@ import type { ConversationArchivePort } from "../memory/conversation-archive.js"
 import type { MemoryPort } from "../memory/types.js";
 import type { RulesPort } from "../rules/types.js";
 import type { PortConsignes } from "../consignes/index.js";
+import type { PortOutilsMcp } from "../mcp/decouverte.js";
 import type { PortPromptDuTour } from "../llm/prompt-du-tour.js";
 import type { ReactionsPort } from "../reactions/types.js";
 import type {
@@ -141,6 +142,18 @@ export interface PiHostOptions {
   tools?: readonly string[];
   /** Outils custom opaques fournis par le câblage (SDK, hors façade). */
   customTools?: readonly unknown[];
+  /**
+   * SERVEURS MCP du bot (lot 3) : les outils DÉCOUVERTS au démarrage
+   * (`mcp_<serveur>_<outil>`, `src/mcp/decouverte.ts`).
+   *
+   * Présent ⇒ la façade fabrique UNE définition d'outil par outil découvert
+   * (`src/pi/sdk/mcp-tools.ts`) et route chaque appel vers le bon serveur.
+   * Absent ⇒ aucun outil MCP (bot sans capacité `mcp`, aucun serveur déclaré,
+   * ou découverte en échec : le host démarre quand même).
+   *
+   * ⚠️ La liste est FIGÉE au démarrage : elle n'est jamais relue pendant un tour.
+   */
+  outilsMcp?: PortOutilsMcp;
   /** Source d'événements additionnels (délégation) relayée sur le bus. */
   eventSource?: PiEventSource;
   /**

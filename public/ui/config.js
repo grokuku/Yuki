@@ -47,6 +47,7 @@ import { creerSectionAvatar } from './avatar.js';
 import { initSecretsPanel } from './secrets-panel.js';
 import { initSourcesPanel } from './sources-panel.js';
 import { initChatPanel } from './chat-panel.js';
+import { initMcpBotPanel } from './mcp-bot.js';
 import {
   buildConfigPatch,
   emptyValueRefusals,
@@ -263,6 +264,12 @@ const imagesRoot = document.getElementById("images-root");
 const sourcesRoot = document.getElementById("sources-root");
 /** Conteneur du panneau « Discussions » (Mattermost ET Discord), onglet Conversation. */
 const chatRoot = document.getElementById("chat-root");
+/**
+ * Conteneur du panneau « MCP » (serveurs MCP D'UN BOT, lot 2) — onglet « MCP »
+ * de la page d'un bot. Monté par `mcp-bot.js`, pour TOUT bot résolu (jamais
+ * conditionné à « actif » : un bot éteint garde ses serveurs éditables).
+ */
+const mcpRoot = document.getElementById("mcp-root");
 /**
  * Panneau de la PERSONNALITÉ PAR DÉFAUT (fichier `personality.md`) et des RÈGLES
  * STRICTES (`rules.md`) — monté par id, sur la page INSTANCE seulement
@@ -2379,6 +2386,21 @@ void (async () => {
         HolafModal,
         botId: botDesConsignes,
         botNom: botCourant?.nom ?? botDesConsignes,
+      });
+    }
+    // PANNEAU MCP (lot 2) : serveurs MCP et jetons de CE bot (onglet « MCP »).
+    // ⚠️ Monté pour TOUT bot résolu, comme les déclencheurs et les plateformes :
+    // ses routes sont PAR BOT (`/api/bots/<id>/config`) et son jeton va au coffre
+    // sous `YUKI_MCP_<BOT>__<SERVEUR>`. Sans bot résolu (registre illisible), on
+    // ne monte rien : on n'affiche jamais les serveurs d'un autre en laissant
+    // croire qu'ils sont à lui.
+    const botDesMcp = PAGE_BOT ? (botCourant?.id ?? "") : "";
+    if (botDesMcp !== "" && mcpRoot) {
+      initMcpBotPanel({
+        root: mcpRoot,
+        HolafModal,
+        botId: botDesMcp,
+        botNom: botCourant?.nom ?? botDesMcp,
       });
     }
     setInterval(() => void pollHealth(), 5000);

@@ -1414,6 +1414,37 @@ export const CONFIG_SCHEMA: Readonly<Record<string, FieldDescriptor>> = {
     ianaTimeZone: true,
     env: "YUKI_UI_TIME_ZONE",
   },
+
+  // --- SERVEURS MCP D'UN BOT (lot 2) ----------------------------------------
+  // ⚠️ PORTÉE `bot` : la liste des serveurs MCP appartient à UN bot
+  // (`<state>/bots/<id>/config.overlay.json`). Défaut VIDE : aucun serveur tant
+  // que l'utilisateur n'en déclare pas un (onglet « MCP » de la page du bot).
+  //
+  // ⚠️ DEUX CHAMPS, PAS TROIS : le JETON d'accès n'est PAS dans l'objet — il vit
+  // dans le COFFRE, sous le nom `YUKI_MCP_<BOT>__<SERVEUR>`
+  // (`src/mcp/jetons.ts`). Le mettre ici le publierait en clair dans
+  // `GET /api/bots/<id>/config`, qui sert la liste entière pour l'édition.
+  //
+  // ⚠️ `apply: "hot"` : ajouter ou retirer un serveur ne demande aucun
+  // redémarrage pour la CONFIGURATION ELLE-MÊME (la liste est relue telle quelle).
+  // ⚠️ LOT 3 : les OUTILS qu'un serveur expose ne sont, eux, découverts qu'au
+  // DÉMARRAGE du gateway (`src/mcp/preparation.ts` : `initialize` + `tools/list`,
+  // puis liste FIGÉE). Changer cette liste n'ajoute donc aucun outil à chaud : il
+  // faut un redémarrage — l'onglet « MCP » de la page du bot le dit. L'allowlist
+  // du bot reste de toute façon bornée par sa capacité `mcp`.
+  "mcp.serveurs": {
+    scope: "bot",
+    type: "liste",
+    default: "",
+    apply: "hot",
+    items: [
+      // ⚠️ `nom` est l'IDENTIFIANT du serveur : il entre dans le nom d'outil
+      // (`mcp_<serveur>_<outil>`) et dans le nom du secret — d'où le motif
+      // `[a-z0-9-]` du schéma, unique dans la liste (`duplicate_id`).
+      { cle: "nom", type: "string", identifiant: true, unique: true, requis: true },
+      { cle: "url", type: "string", httpUrl: true, requis: true },
+    ],
+  },
 };
 
 /** Ordre stable des chemins (déterminisme des réponses / journaux). */

@@ -165,6 +165,13 @@ export interface HostDemarrable {
    * seuls les jobs de ce bot sont relayés sur son bus.
    */
   readonly eventSource?: PiHostOptions["eventSource"];
+  /**
+   * ⚠️ LOT 3 (MCP) : les OUTILS MCP DE CE BOT, découverts à SON démarrage
+   * (`mcp_<serveur>_<outil>`, `src/mcp/preparation.ts`). Absent ⇒ aucun outil
+   * `mcp_*` sur ce host — jamais ceux d'un autre bot (les jetons sont distincts :
+   * `YUKI_MCP_<BOT>__<SERVEUR>`).
+   */
+  readonly outilsMcp?: PiHostOptions["outilsMcp"];
 }
 
 /** Ce qu'un bot apporte à la construction de son host (jamais celui d'un autre). */
@@ -232,6 +239,11 @@ export interface ContexteHostBot {
   readonly execution?: PiHostOptions["execution"];
   /** Capture d'écran DE CE BOT (L6). Absent ⇒ port `screenshots` retiré. */
   readonly screenshots?: PiHostOptions["screenshots"];
+  /**
+   * ⚠️ LOT 3 (MCP) : les OUTILS MCP DE CE BOT, découverts au démarrage
+   * (`src/mcp/preparation.ts`). Absent ⇒ aucun outil `mcp_*` enregistré ici.
+   */
+  readonly outilsMcp?: PiHostOptions["outilsMcp"];
 }
 
 /**
@@ -336,6 +348,8 @@ export function portsHostBot(
     ...(contexte.outilsAutorises !== undefined
       ? { tools: contexte.outilsAutorises }
       : {}),
+    // ⚠️ OUTILS MCP de CE bot (lot 3) : posés avec le host, jamais pendant un tour.
+    ...(contexte.outilsMcp !== undefined ? { outilsMcp: contexte.outilsMcp } : {}),
     // ⚠️ RÈGLES : MÊME résolution que la personnalité — fichier DU BOT, puis
     // fichier d'INSTANCE, puis rien. Le port relit à CHAQUE tour (à chaud) : il
     // n'y a donc pas de copie figée. Le fichier du bot manquait pour le bot de la
@@ -448,6 +462,10 @@ export function optionsHostBot(
   // ⚠️ Les consignes sont un FICHIER PAR BOT : hériter de celles du bot du run
   // ferait écrire le bot secondaire dans le fichier d'un autre.
   poserSinonRetirer(options, "consignes", ports.consignes);
+  // ⚠️ LOT 3 (MCP) : les outils MCP sont CEUX DE CE BOT (ses serveurs, ses
+  // jetons). Hériter de ceux du bot du run appellerait le serveur d'un autre
+  // avec le jeton d'un autre.
+  poserSinonRetirer(options, "outilsMcp", ports.outilsMcp);
   poserSinonRetirer(options, "reactions", ports.reactions);
   poserSinonRetirer(options, "conversationArchive", ports.conversationArchive);
   poserSinonRetirer(options, "heritage", ports.heritage);

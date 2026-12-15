@@ -134,7 +134,7 @@ describe("① deux pages, deux jeux d'onglets", () => {
     expect([...CONFIG_HTML.matchAll(/role="tabpanel"/g)].length).toBe(9);
   });
 
-  it("la page BOT déclare 7 onglets, libellés exacts et dans l'ordre", () => {
+  it("la page BOT déclare 8 onglets, libellés exacts et dans l'ordre", () => {
     expect(PAGES.bot.scopes).toEqual(["bot", "mixte"]);
     expect(libellesHtml(BOTS_HTML)).toEqual([
       "Général",
@@ -144,12 +144,15 @@ describe("① deux pages, deux jeux d'onglets", () => {
       "Mémoire",
       "Plateformes",
       "Déclencheurs",
+      // ⚠️ GARDE RÉVISÉE (2026-12-15, LOT 2 MCP) : 7 → 8 onglets, l'onglet
+      // « MCP » (serveurs MCP d'un bot + leur jeton) est AJOUTÉ en dernier.
+      "MCP",
     ]);
     expect(libellesHtml(BOTS_HTML)).toEqual(
       ongletsDePage("bot").map((onglet) => onglet.libelle),
     );
-    expect([...BOTS_HTML.matchAll(/role="tab"/g)].length).toBe(7);
-    expect([...BOTS_HTML.matchAll(/role="tabpanel"/g)].length).toBe(7);
+    expect([...BOTS_HTML.matchAll(/role="tab"/g)].length).toBe(8);
+    expect([...BOTS_HTML.matchAll(/role="tabpanel"/g)].length).toBe(8);
     // La page se DÉCLARE comme page de bot (c'est ce que lit `config.js`).
     expect(BOTS_HTML).toContain('data-config-page="bot"');
     expect(CONFIG_HTML).toContain('data-config-page="instance"');
@@ -396,6 +399,10 @@ describe("⑨ classement validé — portées changées et réglages sans écran
     "chat.discord.enabled",
     "chat.discord.guildId",
     "chat.discord.maxUploadBytes",
+    // ⚠️ LOT 2 MCP (2026-12-15) : `mcp.serveurs` est une LISTE éditable, rendue par
+    // le panneau `public/ui/mcp-bot.js` (onglet « MCP » d'un bot) — pas par le
+    // catalogue déclaratif, qui ne sait pas éditer une liste de serveurs.
+    "mcp.serveurs",
   ];
 
   /**
@@ -487,11 +494,11 @@ describe("⑨ classement validé — portées changées et réglages sans écran
     ]);
     const orphelines = Object.keys(SCOPES).filter((cle) => !couvertes.has(cle));
     expect(orphelines).toEqual([]);
-    // ⚠️ Et le compte doit être EXACT : 90 clés (103 − les 16 réglages par rôle
-    // − le catalogue JSON du commit externe + les 6 sélections de rôle du lot B),
-    // aucune oubliée par ce contrôle.
-    expect(Object.keys(SCOPES).length).toBe(90);
-    expect(couvertes.size).toBe(90);
+    // ⚠️ Et le compte doit être EXACT : 91 clés (103 − les 16 réglages par rôle
+    // − le catalogue JSON du commit externe + les 6 sélections de rôle du lot B
+    // + `mcp.serveurs`, lot 2 MCP), aucune oubliée par ce contrôle.
+    expect(Object.keys(SCOPES).length).toBe(91);
+    expect(couvertes.size).toBe(91);
     // ⚠️ Portée : le CATALOGUE (contenu) et les DÉFAUTS sont des réglages
     // d'INSTALLATION (onglet « Catalogue » / « Modèles »), les SURCHARGES sont par
     // BOT (onglet « Général ») — c'est exactement ce que fait `config.js`
@@ -918,6 +925,7 @@ describe("⑦ CAPACITÉS d'un bot (lot 35h) — une case par famille, décochée
     { capacite: "programmation", mots: ["programmer"] },
     { capacite: "memoire", mots: ["vie antérieure"] },
     { capacite: "builtins", mots: ["read", "grep"] },
+    { capacite: "mcp", mots: ["serveur"] },
   ];
 
   it("les cases de l'interface sont EXACTEMENT les capacités du registre", () => {
