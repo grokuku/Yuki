@@ -231,6 +231,8 @@ export function initChatPanel(deps) {
    * et le coffre (`POST /api/secrets`, nom `YUKI_CHAT_<BOT>__<PLATEFORME>`).
    */
   const botId = typeof deps.botId === "string" ? deps.botId : "";
+  /** Nom lisible du bot affiché (libellés des interrupteurs : « Activer Discord pour Yuki »). */
+  const botNom = typeof deps.botNom === "string" ? deps.botNom : "";
   // ⚠️ LOT 45 : aucun bot du run connu (liste vide, API injoignable) ⇒ `""`.
   // Le panneau retombe alors sur les routes d'INSTANCE, jamais sur un « yuki »
   // inventé qui écrirait chez un bot supprimé.
@@ -289,6 +291,10 @@ export function initChatPanel(deps) {
       console.warn("[config/chat] état des discussions illisible :", message);
       for (const platform of platforms) {
         platform.setError(`Impossible de lire l'état des discussions : ${message}`);
+        // ⚠️ `render()` après l'échec : l'interrupteur repasse à « État inconnu »
+        // et DÉSACTIVÉ. Sans ce rappel il gardait l'affichage de la lecture
+        // précédente (ou « Désactivée »), donc un état périmé — ou inventé.
+        platform.render?.();
       }
       signalerPremierRendu();
     }
@@ -302,7 +308,7 @@ export function initChatPanel(deps) {
 
   /** Une section par plateforme, construite par la MÊME fabrique. */
   const platforms = PLATFORMS.map((description) =>
-    renderPlatform({ description, request, report, shared, refresh, modal, botDuRun }),
+    renderPlatform({ description, request, report, shared, refresh, modal, botDuRun, botNom }),
   );
 
   /**
@@ -364,7 +370,16 @@ export function initChatPanel(deps) {
  * (`PUT /api/bots/<botDuRun>/config`, clé `scope: bot`), jamais sur `/api/config` (qui la
  * refuse : `bot_scoped_field`).
  */
-function renderPlatform({ description, request, report, shared, refresh, modal, botDuRun }) {
+function renderPlatform({
+  description,
+  request,
+  report,
+  shared,
+  refresh,
+  modal,
+  botDuRun,
+  botNom,
+}) {
   const platform = description.id;
   const section = h("section", { class: "config-group" });
   const title = h("h2", { class: "config-group__title", text: description.titre });
@@ -381,22 +396,40 @@ function renderPlatform({ description, request, report, shared, refresh, modal, 
   // ⚠️ Sans lui, le bandeau de la barre latérale renvoyait vers un réglage
   // introuvable (« /bots?b=<bot> → Plateformes → « Discussions — Discord » »).
   // Règle utilisateur absolue : TOUT réglage est éditable depuis l'interface web.
+  //
+  // ⚠️ LIBELLÉ CORRIGÉ (2026-12-15 15:20, « je ne peux pas désactiver pour yuki ») :
+  // l'en-tête disait « Plateforme activée pour <bot> » — il AFFIRMAIT l'activation
+  // même quand l'interrupteur était éteint, et ne nommait pas la plateforme : à
+  // côté d'un bouton « Désactivée », cela se lisait « c'est activé, je ne peux pas
+  // le désactiver ». Le contrôle porte donc le nom de la plateforme ET le nom du
+  // bot (« Activer Discord pour Yuki »), comme dans le panneau par bot
+  // (`initChatPanelBot`, « Plateforme activée »).
+  // ⚠️ ÉTAT INCONNU = INTERRUPTEUR DÉSACTIVÉ : tant que le serveur n'a pas dit
+  // la valeur (`plateformes.<p>`), le bouton ne prétend NI « activée » NI
+  // « désactivée » — y compris quand la lecture a ÉCHOUÉ (chemin `refresh`).
   let activationRow = null;
   let activationButton = null;
   let activationState = null;
   const botCible = typeof botDuRun === "string" ? botDuRun.trim() : "";
   if (botCible !== "") {
     const nomPlateforme = platform === "discord" ? "Discord" : "Mattermost";
+    const nomBot = typeof botNom === "string" && botNom.trim() !== "" ? botNom.trim() : botCible;
     activationButton = h("button", {
       class: "button button--small",
       type: "button",
       id: `chat-${platform}-enabled`,
       "aria-pressed": "false",
-      text: "Désactivée",
+      text: "État inconnu",
     });
+    // ⚠️ Désactivé À LA CRÉATION : avant la première lecture, on ne sait rien.
+    activationButton.disabled = true;
     activationState = h("p", { class: "config-helper" });
     activationButton.addEventListener("click", () => {
       void (async () => {
+        // ⚠️ État inconnu ⇒ aucun clic n'écrit : on n'allume pas « à l'aveugle » une
+        // plateforme dont on croit seulement qu'elle est éteinte (le bouton est
+        // déjà DÉSACTIVÉ dans le DOM ; ce garde couvre un clic programmatique).
+        if (activationButton.disabled) return;
         const actif = activationButton.getAttribute("aria-pressed") === "true";
         activationButton.disabled = true;
         try {
@@ -406,18 +439,25 @@ function renderPlatform({ description, request, report, shared, refresh, modal, 
             headers: BOT_WRITE_HEADERS,
             body: JSON.stringify({ [`chat.${platform}.enabled`]: actif ? "off" : "on" }),
           });
+          // ⚠️ On RELIT l'état après l'écriture : l'interrupteur affiche la valeur
+          // du SERVEUR, jamais celle qu'on croit avoir écrite.
           await refresh();
         } catch (error) {
           await report(setError, "Plateforme non enregistrée", error);
         } finally {
-          activationButton.disabled = false;
+          // ⚠️ `render()` a pu laisser le bouton DÉSACTIVÉ (état inconnu) : on ne
+          // le réactive ici que si l'état est connu (le drapeau du serveur).
+          if (typeof shared.state?.plateformes?.[platform] === "boolean") {
+            activationButton.disabled = false;
+          }
         }
       })();
     });
     activationRow = h("div", { class: "chat-panel__field" }, [
-      h("h3", {
-        class: "config-group__title",
-        text: `Plateforme activée pour ${botCible}`,
+      h("label", {
+        class: "config-label",
+        for: `chat-${platform}-enabled`,
+        text: `Activer ${nomPlateforme} pour ${nomBot}`,
       }),
       h("div", { class: "config-actions" }, [activationButton]),
       activationState,
@@ -797,41 +837,55 @@ function renderPlatform({ description, request, report, shared, refresh, modal, 
     statusLine.textContent = message;
   }
 
+  /**
+   * Peint l'INTERRUPTEUR de la plateforme à partir de ce que le SERVEUR dit.
+   *
+   * ⚠️ Il ne s'AFFIRME que sur un booléen (`plateformes.<p>`) : sans cette valeur
+   * (état illisible, serveur muet), le bouton reste DÉSACTIVÉ et annonce « État
+   * inconnu » — on n'invente ni « activée » ni « désactivée ».
+   */
+  function majInterrupteur() {
+    if (activationButton === null) return;
+    const nomPlateforme = platform === "discord" ? "Discord" : "Mattermost";
+    const drapeau = shared.state?.plateformes?.[platform];
+    if (typeof drapeau === "boolean") {
+      activationButton.disabled = false;
+      activationButton.setAttribute("aria-pressed", drapeau ? "true" : "false");
+      activationButton.textContent = drapeau ? "Activée" : "Désactivée";
+      activationState.textContent = drapeau
+        ? `${nomPlateforme} : ACTIVÉE pour ce bot — la connexion s'ouvre dès qu'un ` +
+          "jeton est enregistré (état ci-dessus)."
+        : `${nomPlateforme} : désactivée pour ce bot — aucune connexion n'est ouverte ` +
+          "même si un jeton est posé.";
+      return;
+    }
+    activationButton.disabled = true;
+    activationButton.setAttribute("aria-pressed", "false");
+    activationButton.textContent = "État inconnu";
+    activationState.textContent =
+      "État de l'interrupteur inconnu : le serveur ne l'a pas rapporté.";
+  }
+
   function render() {
+    // ⚠️ L'interrupteur est mis à jour AVANT le reste et MÊME quand la vue de la
+    // plateforme manque : sur une lecture en échec (état `null`), un bouton laissé
+    // actif afficherait « Désactivée » — un mensonge — et écrirait « on » au clic.
+    majInterrupteur();
     const vue = shared.state?.[platform];
     if (!vue) {
-      statusLine.textContent =
-        platform === "discord"
-          ? "État Discord indisponible : redémarrez Yuki."
-          : "État Mattermost indisponible : redémarrez Yuki.";
+      // ⚠️ Le message SPÉCIFIQUE de l'échec de lecture (`setError`) est conservé :
+      // le texte générique n'est posé que si la ligne est encore vide.
+      if (statusLine.textContent === "") {
+        statusLine.textContent =
+          platform === "discord"
+            ? "État Discord indisponible : redémarrez Yuki."
+            : "État Mattermost indisponible : redémarrez Yuki.";
+      }
       return;
     }
     const badge = badgeFor({ plateforme: vue.plateforme });
     statusLine.textContent = `${badge.glyph} ${badge.label}`;
     statusLine.title = badge.title;
-    // ⚠️ L'interrupteur ne s'AFFIRME que si le serveur le dit (`plateformes.<p>`
-    // booléen). Sans cette valeur, le bouton reste désactivé : on n'invente ni
-    // « activée » ni « désactivée ».
-    if (activationButton !== null) {
-      const nomPlateforme = platform === "discord" ? "Discord" : "Mattermost";
-      const drapeau = shared.state?.plateformes?.[platform];
-      if (typeof drapeau === "boolean") {
-        activationButton.disabled = false;
-        activationButton.setAttribute("aria-pressed", drapeau ? "true" : "false");
-        activationButton.textContent = drapeau ? "Activée" : "Désactivée";
-        activationState.textContent = drapeau
-          ? `${nomPlateforme} : ACTIVÉE pour ce bot — la connexion s'ouvre dès qu'un ` +
-            "jeton est enregistré (état ci-dessus)."
-          : `${nomPlateforme} : désactivée pour ce bot — aucune connexion n'est ouverte ` +
-            "même si un jeton est posé.";
-      } else {
-        activationButton.disabled = true;
-        activationButton.setAttribute("aria-pressed", "false");
-        activationButton.textContent = "État inconnu";
-        activationState.textContent =
-          "État de l'interrupteur inconnu : le serveur ne l'a pas rapporté.";
-      }
-    }
     const raison = vue.plateforme?.raison;
     reasonLine.hidden = typeof raison !== "string" || raison === "";
     reasonLine.textContent = raison ?? "";
