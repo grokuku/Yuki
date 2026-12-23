@@ -407,7 +407,38 @@ describe("⑥ description et consigne : ce que le serveur sait faire, par GROUPE
     expect(description).toContain("« demande »");
     expect(description).toContain("« contexte »");
     expect(description).toContain("ne voit pas la conversation");
+    // ⚠️ Le modèle doit savoir que cet outil est le SEUL chemin vers ce serveur
+    // (aucun outil `mcp_<serveur>_<outil>` n'est dans son allowlist), et que ce
+    // qu'il n'écrit pas dans « contexte » est inconnu du sous-agent.
+    expect(description).toContain("SEUL moyen d'agir sur ce serveur");
+    expect(description).toContain("lui est inconnu");
     for (const outil of OUTILS_ANNONCES) expect(description).not.toContain(outil.name);
+  });
+
+  it("la description SURVIT quand `tools/list` n'annonce aucun groupe (fallback)", () => {
+    const description = descriptionAgentMcp("comfy-local", []);
+    // Jamais vide, jamais « les 0 outils », jamais un texte sans mode d'emploi.
+    expect(description.length).toBeGreaterThan(0);
+    expect(description).toContain("comfy-local");
+    expect(description).not.toContain("0 outils");
+    expect(description).not.toContain("aucun groupe annoncé");
+    expect(description).toContain("aucun groupe d'outils exploitable");
+    expect(description).toContain("SEUL moyen d'agir sur ce serveur");
+    expect(description).toContain("« demande »");
+    expect(description).toContain("« contexte »");
+  });
+
+  it("la phrase du bloc <outils> dit qu'un agent dédié existe ET comment l'appeler", () => {
+    // ⚠️ Le nom technique seul ne suffit pas : la phrase doit dire que c'est le seul
+    // chemin vers ce serveur et ce qu'on met dans « demande » / « contexte ».
+    expect(PHRASE_AGENT_MCP).toContain("AGENT DÉDIÉ");
+    expect(PHRASE_AGENT_MCP).toContain("agent_mcp_<serveur>");
+    expect(PHRASE_AGENT_MCP).toContain("SEUL moyen d'agir sur ce serveur");
+    expect(PHRASE_AGENT_MCP).toContain("« demande »");
+    expect(PHRASE_AGENT_MCP).toContain("« contexte »");
+    expect(PHRASE_AGENT_MCP).toContain("ne voit PAS la conversation");
+    const bloc = blocOutils(["agent_mcp_comfy_local"]);
+    expect(bloc).toContain(`- \`agent_mcp_comfy_local\` — ${PHRASE_AGENT_MCP}`);
   });
 
   it("la consigne du sous-agent dit qu'il est dédié et qu'il ne voit pas la conversation", () => {

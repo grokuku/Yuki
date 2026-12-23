@@ -67,6 +67,9 @@ export function groupesOutilsMcp(outils: readonly OutilNommeMcp[]): GroupeOutils
  *
  * ⚠️ Elle est lue par le MODÈLE au moment de choisir son outil : sans les
  * groupes, il ne saurait pas quand l'appeler (le nom du serveur seul ne dit rien).
+ * ⚠️ `tools/list` peut n'annoncer AUCUN groupe exploitable (serveur muet, noms
+ * vides) : la description ne tombe jamais sur « les 0 outils » — elle dit
+ * franchement qu'aucun groupe n'a été annoncé, et garde la notice d'usage.
  */
 export function descriptionAgentMcp(
   serveur: string,
@@ -74,18 +77,33 @@ export function descriptionAgentMcp(
 ): string {
   const groupes = groupesOutilsMcp(outils);
   const total = groupes.reduce((somme, groupe) => somme + groupe.nombre, 0);
-  const detail =
-    groupes.length > 0
-      ? groupes.map((groupe) => `${groupe.nom} (${groupe.nombre})`).join(", ")
-      : "aucun groupe annoncé";
+  // ⚠️ L'USAGE (« demande » / « contexte ») est écrit AVANT la liste des groupes
+  // et de façon INCONDITIONNELLE : c'est la seule notice que le modèle lit au
+  // moment de choisir l'outil, et elle doit tenir même sans groupes (fallback).
+  const usage =
+    "Comment l'appeler : « demande » = ce que tu veux OBTENIR, en langage naturel " +
+    "(le sous-agent choisit les outils et leurs arguments) ; « contexte » = les faits " +
+    "déjà connus (identifiants, chemins, valeurs) — le sous-agent ne voit pas la " +
+    "conversation, donc ce que tu n'écris pas dans « contexte » lui est inconnu.";
+  if (groupes.length === 0) {
+    return (
+      `Fait exécuter une demande par l'AGENT DÉDIÉ au serveur MCP « ${serveur} » : ` +
+      "c'est le SEUL moyen d'agir sur ce serveur — ses outils ne sont pas exposés " +
+      "ici, ils sont utilisés par le sous-agent dans son propre contexte. " +
+      "Le serveur n'a annoncé aucun groupe d'outils exploitable : dis quand même ce " +
+      "que tu veux obtenir, l'agent dédié verra la liste réelle des outils du serveur. " +
+      usage
+    );
+  }
+  const detail = groupes.map((groupe) => `${groupe.nom} (${groupe.nombre})`).join(", ");
   return (
     `Fait exécuter une demande par l'AGENT DÉDIÉ au serveur MCP « ${serveur} » : ` +
-    `les ${total} outils du serveur ne sont pas exposés ici, ils sont utilisés dans ` +
-    "le contexte du sous-agent. " +
-    `Ce que le serveur sait faire, par groupes d'outils : ${detail}. ` +
-    "Mets la demande en langage naturel dans « demande », et dans « contexte » les " +
-    "faits utiles (identifiants, chemins, valeurs déjà connus) : le sous-agent ne " +
-    "voit pas la conversation."
+    "c'est le SEUL moyen d'agir sur ce serveur — " +
+    `ses ${total} outils ne sont pas exposés ici, ils sont utilisés par le sous-agent ` +
+    "dans son propre contexte. " +
+    "Ce que le serveur sait faire, par groupes d'outils (préfixe des noms d'outils " +
+    `du serveur) : ${detail}. ` +
+    usage
   );
 }
 

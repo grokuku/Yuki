@@ -59,6 +59,8 @@ import type { VisionDescriber } from "../../files/vision-fallback.js";
 import { createListFilesTool } from "./list-files-tool.js";
 import { createMcpTools } from "./mcp-tools.js";
 import type { PortOutilsMcp } from "../../mcp/decouverte.js";
+import { createAgentMcpTools } from "./mcp-agent-tools.js";
+import type { PortAgentMcp } from "../../mcp/agent-dedie.js";
 import { createImageTools, type ImageToolPort } from "./image-tools.js";
 import { createImageBudgetExtensionFactory } from "./image-budget-extension.js";
 import { createConversationArchiveTools } from "./conversation-archive-tools.js";
@@ -96,6 +98,12 @@ export function truncateCause(text: string, max = MAX_CAUSE_CHARS): string {
  * (`MAX_COMMAND_TIMEOUT_MS` = 900 s + `COMMAND_SAFETY_MARGIN_MS` = 30 s d'attente
  * côté Yuki, `src/agents/execution.ts` / `src/agents/connection.ts`) : une
  * commande ne peut pas être tuée par le chien de garde AVANT sa propre borne.
+ * ⚠️ UN APPEL MCP (lot 5 : le worker lourd porte aussi les outils `mcp_*` et
+ * `agent_mcp_*`) est borné par `DELAI_APPEL_OUTIL_MCP_MS` = 150 s
+ * (`src/mcp/decouverte.ts`), soit très en dessous de ce plancher : le chien de
+ * garde ne coupe donc JAMAIS un appel MCP légitime. Et le délai d'INACTIVITÉ
+ * est suspendu pendant un outil (`idleTimeoutMs`), donc un appel MCP de 150 s
+ * ne déclenche ni l'un ni l'autre.
  *
  * ⚠️ Le chien de garde RÉELLEMENT appliqué est calculé par
  * `resolveToolWatchdogMs` à partir du plafond de génération courant, et passé
@@ -311,17 +319,34 @@ export interface SdkHeavyWorkerConfig {
    */
   conversationArchive?: () => ConversationArchivePort | undefined;
   /**
-   * Port d'OUTILS MCP du job (`mcp_<serveur>_<outil>`), pour un worker DÉDIÉ à
-   * un serveur MCP (case « via un agent dédié », `mcp.serveurs[].agentDedie`).
+   * Port d'OUTILS MCP du job (`mcp_<serveur>_<outil>`).
    *
-   * ⚠️ Prèsent ⇒ le worker porte les N outils de CE port (même fabrique que le
-   * host, `createMcpTools`) ; ils ne sont atteignables que si `tools` les
-   * contient (l'allowlist du sous-agent). Absent ⇒ aucun outil MCP ajouté — le
-   * worker lourd ordinaire n'en a donc toujours pas.
+   * ⚠️ DEUX usages, MÊME chemin (`createMcpTools`) :
+   *  - worker lourd ORDINAIRE d'un bot : le port du BOT (`ServiceMcp`, outils
+   *    directs de SES serveurs, `preparationMcp.services.get(botId)`) — depuis
+   *    le lot 5, un run différé/délégué voit donc les outils MCP de son bot ;
+   *  - worker DÉDIÉ à un serveur MCP (agent dédié) : port RESTREINT à CE serveur.
+   * ⚠️ Prèsent ⇒ le worker porte les définitions du port ; elles ne sont
+   * atteignables que si `tools` les contient (l'allowlist) — un bot sans la
+   * capacité `mcp` n'en garde AUCUNE (`filtrerSelonCapacites`). Absent ⇒ aucun
+   * outil MCP ajouté.
    * ⚠️ Une FONCTION est relue à CHAQUE job, comme `tools` : le port n'est jamais
    * figé à la construction du worker.
    */
   mcp?: () => PortOutilsMcp | undefined;
+  /**
+   * Ports des SERVEURS MCP EN « AGENT DÉDIÉ » du bot (`agent_mcp_<serveur>`,
+   * case `mcp.serveurs[].agentDedie`).
+   *
+   * ⚠️ POURQUOI LE WORKER LOURD LES PORTE AUSSI (lot 5) : un run différé ou
+   * délégué est un run DU BOT. Sans eux, il ne pouvait agir sur aucun de ses
+   * serveurs MCP en agent dédié — la moitié de ses moyens était absente.
+   * ⚠️ Chaque `PortAgentMcp` porte un exécuteur au port RESTREINT à son serveur
+   * (`createAgentMcpExecuteur`, `src/pi/sdk/mcp-agent-worker.ts`) : un agent
+   * dédié ne peut pas atteindre un autre serveur du bot.
+   * ⚠️ Une FONCTION : la liste est relue à chaque job, comme `mcp`.
+   */
+  agentsMcp?: () => readonly PortAgentMcp[] | undefined;
   /**
    * Fabrique de session éphémère. Injectable pour les TESTS (défaut :
    * `createEphemeralSession`). Permet d'exercer le câblage des outils d'action
@@ -426,6 +451,8 @@ export function buildHeavyActionTools(
     | "heritage"
     | "conversationArchive"
     | "visionFallback"
+    | "mcp"
+    | "agentsMcp"
   > & {
     /** Journal d'AUDIT des lectures de fichiers (facultatif : métadonnées seules). */
     logger?: PiLogger;
@@ -567,6 +594,32 @@ export function buildHeavyActionTools(
           : {}),
       }),
     );
+  }
+  // ⚠️ OUTILS MCP DU BOT (lot 5) — MÊME chemin que la conversation (le host,
+  // `src/mcp/decouverte.ts` : la découverte a eu lieu au démarrage, la liste est
+  // FIGÉE) :
+  //  - `mcp` = les N outils des serveurs en mode DIRECT (`mcp_<serveur>_<outil>`) ;
+  //  - `agentsMcp` = un outil unique par serveur en « agent dédié »
+  //    (`agent_mcp_<serveur>`), dont l'exécution passe par le sous-agent au port
+  //    RESTREINT à ce serveur.
+  // ⚠️ Le SDK filtre `customTools` par l'allowlist (`tools`) : un bot sans la
+  // capacité `mcp` n'en a aucun, et un outil hors allowlist n'existe pas.
+  // ⚠️ DOUBLON INTERDIT : un nom déjà présent dans la liste (ou déjà pris par un
+  // autre outil MCP) est ÉCARTÉ, jamais écrasé — deux définitions du même nom
+  // feraient échouer l'enregistrement au SDK.
+  const nomsVus = new Set(tools.map((outil) => outil.name));
+  const ajouterUniques = (nouveaux: readonly ToolDefinition[]): void => {
+    for (const outil of nouveaux) {
+      if (nomsVus.has(outil.name)) continue;
+      nomsVus.add(outil.name);
+      tools.push(outil);
+    }
+  };
+  const portMcp = config.mcp?.();
+  if (portMcp !== undefined) ajouterUniques(createMcpTools(portMcp));
+  const agentsMcp = config.agentsMcp?.();
+  if (agentsMcp !== undefined && agentsMcp.length > 0) {
+    ajouterUniques(createAgentMcpTools(agentsMcp));
   }
   return tools;
 }
@@ -823,12 +876,9 @@ export function createSdkHeavyWorker(config: SdkHeavyWorkerConfig): HeavyWorker 
         onFileProduced,
         request.origine,
       );
-      // ⚠️ OUTILS MCP DU SOUS-AGENT DÉDIÉ (`mcp` de `SdkHeavyWorkerConfig`) : même
-      // fabrique que le host (`createMcpTools`), port RESTREINT à un serveur. Le
-      // SDK les filtre ensuite par l'allowlist (`tools`) : un outil hors de cette
-      // liste n'existe pas dans la session.
-      const portMcp = config.mcp?.();
-      if (portMcp !== undefined) actionTools.push(...createMcpTools(portMcp));
+      // ⚠️ OUTILS MCP (`mcp` + `agentsMcp`) : ajoutés PAR `buildHeavyActionTools`
+      // (même fabrique que le host, dédoublonnés). Le SDK filtre ensuite par
+      // l'allowlist (`tools`) : un outil hors de cette liste n'existe pas.
       // ⚠️ MÊME BORNE D'IMAGES QUE LA SESSION LÉGÈRE (`sdk-host.ts`) : une
       // tâche qui lit trois images les ferait sinon repartir toutes les trois
       // dans chaque appel modèle de sa boucle d'outils.

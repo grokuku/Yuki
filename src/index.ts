@@ -2221,6 +2221,16 @@ async function main(): Promise<void> {
       // peut donc RETROUVER ce que son bot a appris, sans écrire.
       heritageEnabled: heritageDisponible,
       conversationArchiveEnabled: archiveDisponible,
+      // ⚠️ OUTILS MCP DU BOT (lot 5) : les noms découverts à SON démarrage — les
+      // DEUX formes, `mcp_<serveur>_<outil>` (serveurs directs) ET
+      // `agent_mcp_<serveur>` (serveurs en « agent dédié »), exactement la même
+      // liste que le rôle léger (`outilsMcpDuBot`, plus haut). Avant ce lot, un
+      // run différé/délégué n'en avait AUCUN : il ne pouvait agir sur aucun des
+      // serveurs MCP de son bot.
+      // ⚠️ La capacité `mcp` reste la SEULE interruptrice (`filtrerSelonCapacites`
+      // par préfixe : `mcp` sur `mcp_*` ET sur `agent_mcp_*`) : un bot sans elle
+      // n'en garde AUCUN, même si la liste en contient.
+      outilsMcp: outilsMcpDuBot(botId),
     };
   };
 
@@ -3995,6 +4005,17 @@ async function main(): Promise<void> {
         // politique du worker et au bloc `<outils>` de son prompt — une seule
         // liste, donc aucun texte ne peut annoncer autre chose.
         tools: outilsLourd,
+        // ⚠️ OUTILS MCP DU BOT (lot 5) — les DÉFINITIONS d'outils, comme le host :
+        //  - `mcp` : le port du BOT (`ServiceMcp`, outils directs de SES serveurs,
+        //    FIGÉS au démarrage) → `createMcpTools` ;
+        //  - `agentsMcp` : ses serveurs en « agent dédié » (`agent_mcp_<serveur>`),
+        //    chacun avec son port RESTREINT à ce serveur (`agentsMcpDuBot`).
+        // ⚠️ Une FONCTION : relue à chaque job, un worker construit tôt ne fige
+        // pas l'absence de ports. Absent (bot sans serveur) ⇒ aucun outil MCP.
+        // ⚠️ C'est l'ALLOWLIST (`tools`) qui décide de ce qui est réellement
+        // exposé : sans la capacité `mcp`, ces définitions ne sont jamais vues.
+        mcp: () => preparationMcp.services.get(botId),
+        agentsMcp: () => agentsMcpDuBot(botId),
         // ⚠️ LIBRAIRE du run DIFFÉRÉ (bug du 2026-11-16) : MÊMES ports de LECTURE
         // que la conversation (recherche, bibliothèque, document, LECTURE d'une
         // page web). Une FONCTION : les ports n'existent qu'après le démarrage
@@ -4871,7 +4892,7 @@ async function main(): Promise<void> {
      * ⚠️ Le bot PROPRIÉTAIRE est celui DU HOST (`botId`) : ses serveurs, ses
      * jetons, son modèle lourd, son prompt.
      */
-    const agentsMcpDuBot = (botId: string): readonly PortAgentMcp[] | undefined => {
+    function agentsMcpDuBot(botId: string): readonly PortAgentMcp[] | undefined {
       const agents = preparationMcp.services.get(botId)?.agentsDedies ?? [];
       if (agents.length === 0) return undefined;
       const outilsBot = outilsBotsParId?.get(botId);
@@ -4943,7 +4964,7 @@ async function main(): Promise<void> {
           logger,
         }),
       }));
-    };
+    }
     const optionsHostPile: PiHostOptions = {
       // ⚠️ SEUL champ AJOUTÉ par L3-d à la façade : chaque host DIT à quel bot il
       // appartient (`pi.ready` → `bot`). Aucun comportement n'en dépend.

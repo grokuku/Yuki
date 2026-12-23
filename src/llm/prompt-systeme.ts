@@ -124,15 +124,21 @@ export const PHRASE_OUTIL_MCP =
  * Phrase de l'outil UNIQUE d'un serveur en « agent dédié » (`agent_mcp_<serveur>`,
  * case `mcp.serveurs[].agentDedie`).
  *
- * ⚠️ Le nom du serveur ne dit pas ce qu'il sait faire : la description JOINte à
+ * ⚠️ Le nom du serveur ne dit pas ce qu'il sait faire : la description JOINTE à
  * l'outil porte les groupes d'outils annoncés par `tools/list` (jamais ici, où le
- * serveur n'est pas connu au moment de compiler la phrase).
+ * serveur n'est pas connu au moment de compiler la phrase). Ce que cette phrase
+ * DOIT dire, en revanche : que cet outil est le SEUL chemin vers ce serveur, et
+ * comment l'appeler (`demande` + `contexte`, le sous-agent ne voyant pas la
+ * conversation) — sinon un modèle peut croire qu'il n'a aucun moyen d'agir sur le
+ * serveur MCP.
  */
 export const PHRASE_AGENT_MCP =
-  "Outil unique d'un serveur MCP confié à un AGENT DÉDIÉ : ses outils ne sont pas " +
-  "exposés ici, ils sont utilisés dans le contexte du sous-agent. Donne-lui une " +
-  "demande en langage naturel (et le contexte utile) : sa description, jointe à " +
-  "l'outil, dit ce que le serveur sait faire.";
+  "Outil unique d'un serveur MCP confié à un AGENT DÉDIÉ (nommé `agent_mcp_<serveur>`) : " +
+  "c'est le SEUL moyen d'agir sur ce serveur — ses outils ne sont pas exposés ici, " +
+  "l'agent dédié les utilise dans son propre contexte. Appelle-le avec « demande » " +
+  "(ce que tu veux obtenir, en langage naturel) et « contexte » (les faits qu'il ne " +
+  "peut pas deviner : identifiants, chemins, valeurs), car il ne voit PAS la " +
+  "conversation. Sa description, jointe à l'outil, dit ce que le serveur sait faire.";
 
 /**
  * Phrase d'un outil (repli explicite si sa description manque).
