@@ -181,7 +181,7 @@ interface Appel {
 }
 
 interface Options {
-  serveurs?: Array<{ nom: string; url: string }>;
+  serveurs?: Array<{ nom: string; url: string; agentDedie?: boolean }>;
   capacites?: string[];
   noms?: string[];
   /** Le PUT de configuration refuse (pour vérifier qu'aucune case ne mente). */
@@ -264,7 +264,15 @@ function serveur(options: Options = {}) {
         json: async () => ({
           fields: {
             "mcp.serveurs": {
-              value: JSON.stringify(serveurs.map((s) => ({ nom: s.nom, url: s.url }))),
+              // ⚠️ La case `agentDedie` fait partie de la valeur stockée : le
+              // panneau la relit comme le reste (aucune source à part).
+              value: JSON.stringify(
+                serveurs.map((s) => ({
+                  nom: s.nom,
+                  url: s.url,
+                  agentDedie: s.agentDedie === true,
+                })),
+              ),
               scope: "bot",
             },
           },
@@ -465,10 +473,59 @@ describe("③ les serveurs se lisent dans `mcp.serveurs` et s'écrivent par PUT"
     // ⚠️ La valeur est la chaîne JSON canonique du champ `liste` du schéma.
     const envoye = (put?.body as Record<string, string>)["mcp.serveurs"];
     expect(JSON.parse(envoye)).toEqual([
-      { nom: "notes", url: "http://127.0.0.1:8765/mcp" },
-      { nom: "comfyui", url: "https://comfy.exemple.fr/mcp" },
+      { nom: "notes", url: "http://127.0.0.1:8765/mcp", agentDedie: false },
+      { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: false },
     ]);
     expect(serveurs.map((s) => s.nom)).toEqual(["notes", "comfyui"]);
+  });
+
+  it("③ bis la case « agent dédié » existe PAR SERVEUR et écrit la config DU BOT", async () => {
+    const { root, appels, serveurs } = monter({
+      serveurs: [
+        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp" },
+        { nom: "notes", url: "http://127.0.0.1:8765/mcp", agentDedie: true },
+      ],
+    });
+    await laisserTourner(() => parId(root, "mcp-agent-comfyui") !== null);
+    const caseComfy = parId(root, "mcp-agent-comfyui");
+    const caseNotes = parId(root, "mcp-agent-notes");
+    // ⚠️ Une case PAR serveur, qui reflète la valeur RÉELLE du store.
+    expect(caseComfy?.attrs.get("type")).toBe("checkbox");
+    expect(caseNotes?.attrs.get("type")).toBe("checkbox");
+    expect(caseComfy?.checked).toBe(false);
+    expect(caseNotes?.checked).toBe(true);
+    // La phrase d'aide dit ce que la case change.
+    expect(texte(root)).toContain("agent_mcp_<serveur>");
+    expect(texte(root)).toContain("sous-agent");
+
+    caseComfy!.checked = true;
+    caseComfy!.declencher("change");
+    await laisserTourner(() => appels.some((appel) => appel.method === "PUT"));
+    const put = appels.find((appel) => appel.method === "PUT");
+    // ⚠️ Config DU BOT, jamais `/api/config` (dimension par serveur d'UN bot).
+    expect(put?.url).toBe("/api/bots/granolaf/config");
+    expect(appels.some((appel) => appel.url === "/api/config")).toBe(false);
+    expect(JSON.parse((put?.body as Record<string, string>)["mcp.serveurs"])).toEqual([
+      { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: true },
+      { nom: "notes", url: "http://127.0.0.1:8765/mcp", agentDedie: true },
+    ]);
+    expect(serveurs.find((s) => s.nom === "comfyui")?.agentDedie).toBe(true);
+    // La coche n'écrase PAS l'URL ni les autres serveurs.
+    expect(serveurs.find((s) => s.nom === "comfyui")?.url).toBe(
+      "https://comfy.exemple.fr/mcp",
+    );
+  });
+
+  it("③ bis un refus du PUT remet la case dans son état RÉEL (aucun mensonge)", async () => {
+    const { root, appels } = monter({ refusPut: true, serveurs: [{ nom: "comfyui", url: "https://comfy.exemple.fr/mcp" }] });
+    await laisserTourner(() => parId(root, "mcp-agent-comfyui") !== null);
+    const laCase = parId(root, "mcp-agent-comfyui")!;
+    laCase.checked = true;
+    laCase.declencher("change");
+    await laisserTourner(() => appels.some((appel) => appel.method === "PUT"));
+    // ⚠️ Le serveur a refusé : la case reprend l'état lu (décochée).
+    await laisserTourner(() => parId(root, "mcp-agent-comfyui")?.checked === false);
+    expect(parId(root, "mcp-agent-comfyui")?.checked).toBe(false);
   });
 
   it("un nom DÉJÀ déclaré est refusé AVANT l'appel (aucune requête émise)", async () => {

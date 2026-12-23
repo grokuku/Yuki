@@ -232,6 +232,7 @@ import {
   preparerMcpDesBots,
   testerServeurMcp,
   type BotMcpDeclare,
+  type PortAgentMcp,
   type PreparationMcp,
 } from "./mcp/index.js";
 import { collectSecretValues, createLogger } from "./observability/logger.js";
@@ -293,7 +294,7 @@ import {
   portEnvoisPourBot,
   portPlanificationPourBot,
 } from "./sources/ports-bot.js";
-import { createPiHost, createRemoteRunTools, resolveToolWatchdogMs, createSdkConsolidationHebdoExtractor, createSdkHeavyWorker, createSdkLibrarianSynthesizer, createSdkMemoryExtractor, createSdkPromptWriter, createSdkRecapWriter, createSdkVisionDescriber, sdkVisionImageResizer, type HeavyLibrarianPorts, type PiHost, type PiHostOptions, type PiThinkingLevel, type RemoteRunLibrarianPorts, type SdkToolEvent } from "./pi/index.js";
+import { createAgentMcpExecuteur, createPiHost, createRemoteRunTools, resolveToolWatchdogMs, createSdkConsolidationHebdoExtractor, createSdkHeavyWorker, createSdkLibrarianSynthesizer, createSdkMemoryExtractor, createSdkPromptWriter, createSdkRecapWriter, createSdkVisionDescriber, sdkVisionImageResizer, type HeavyLibrarianPorts, type PiHost, type PiHostOptions, type PiThinkingLevel, type RemoteRunLibrarianPorts, type SdkToolEvent } from "./pi/index.js";
 import { createRecapService } from "./recap/index.js";
 import {
   AudioCppClient,
@@ -4854,6 +4855,95 @@ async function main(): Promise<void> {
     // ICI à l'IDENTIQUE : il est passé tel quel à `createPiHost` (identité des
     // options et des ports), et les hosts des autres bots en DÉRIVENT
     // (`src/bots/hosts.ts`). Aucune option de ce bloc n'a changé.
+    /**
+     * ⚠️ SERVEURS MCP EN « AGENT DÉDIÉ » D'UN BOT (case `mcp.serveurs[].agentDedie`).
+     *
+     * Un port par serveur concerné, exposé au modèle sous UN SEUL nom
+     * (`agent_mcp_<serveur>`) : son exécution passe par le WORKER LOURD existant
+     * (`createSdkHeavyWorker`, session éphémère, chien de garde par outil) qui ne
+     * porte QUE les N outils de CE serveur (`agent.port`, restreint au serveur).
+     *
+     * ⚠️ RIEN N'EST CONSTRUIT POUR UN SERVEUR DONT LA CASE EST DÉCOCHÉE : la
+     * découverte ne rend un `agentsDedies` que pour les serveurs cochés ET
+     * joignables (serveur injoignable ⇒ aucun outil unique, démarrage OK).
+     * ⚠️ C'est la CAPACITÉ `mcp` qui reste le seul interrupteur : l'allowlist du
+     * bot ne contient `agent_mcp_…` que si elle est ouverte (`filtrerSelonCapacites`).
+     * ⚠️ Le bot PROPRIÉTAIRE est celui DU HOST (`botId`) : ses serveurs, ses
+     * jetons, son modèle lourd, son prompt.
+     */
+    const agentsMcpDuBot = (botId: string): readonly PortAgentMcp[] | undefined => {
+      const agents = preparationMcp.services.get(botId)?.agentsDedies ?? [];
+      if (agents.length === 0) return undefined;
+      const outilsBot = outilsBotsParId?.get(botId);
+      return agents.map((agent) => ({
+        nom: agent.nom,
+        serveur: agent.serveur,
+        description: agent.description,
+        outils: agent.outils,
+        executer: createAgentMcpExecuteur({
+          botId,
+          serveur: agent.serveur,
+          outils: agent.outils,
+          // ⚠️ PORT RESTREINT à CE serveur : le sous-agent ne peut pas atteindre
+          // un autre serveur déclaré par le bot.
+          port: agent.port,
+          // ⚠️ PROMPT RECOMPOSÉ À CHAQUE DEMANDE : identité, personnalité, prompt
+          // lourd, SES outils, puis la consigne d'agent dédié (avant les règles,
+          // qui gardent le dernier mot).
+          systemPrompt: () => {
+            const configBot = configsBots.get(botId) ?? config;
+            return composerPromptLourd({
+              botId,
+              nom: nomDuBot(botId),
+              config: configBot,
+              fichiersPersonnalite: candidatsPersonnalite(
+                {
+                  portee: "bot",
+                  chemin: outilsBot?.chemins.personalityPath ?? env.personalityPath,
+                },
+                {
+                  portee: "instance",
+                  chemin: personalityStore.filePath,
+                  store: personalityStore,
+                },
+              ),
+              consignes: portConsignes({
+                botId,
+                chemin: outilsBot?.chemins.consignesPath ?? env.consignesPath,
+                logger,
+              }),
+              regles: portReglesDuBot({
+                botId,
+                cheminBot: outilsBot?.chemins.rulesPath ?? env.rulesPath,
+                cheminInstance: rulesStore.filePath,
+                logger,
+              }),
+              outils: agent.outils,
+              // ⚠️ Consigne construite par la DÉCOUVERTE depuis les noms BRUTS des
+              // outils (ses groupes) : elle n'est pas déductible des noms exposés.
+              consigne: agent.consigne,
+              logger,
+            });
+          },
+          modelReference: () => liveHeavyReference(botId),
+          thinking: () => llmRouting(config, botId).effective.heavy.thinking,
+          cwd: env.piCwd,
+          agentDir: env.piAgentDir,
+          authPath: join(env.piAgentDir, "auth.json"),
+          modelsPath,
+          idleTimeoutMs,
+          totalTimeoutMs,
+          // ⚠️ MÊME CHIEN DE GARDE DÉRIVÉ que le worker lourd : il reste très
+          // au-dessus de `DELAI_APPEL_OUTIL_MCP_MS` (150 s, `decouverte.ts`), donc
+          // un appel MCP long n'est jamais coupé par une borne plus courte.
+          toolWatchdogMs: () =>
+            resolveToolWatchdogMs(
+              (configsBots.get(botId) ?? config).getNumber("images.timeoutMs"),
+            ),
+          logger,
+        }),
+      }));
+    };
     const optionsHostPile: PiHostOptions = {
       // ⚠️ SEUL champ AJOUTÉ par L3-d à la façade : chaque host DIT à quel bot il
       // appartient (`pi.ready` → `bot`). Aucun comportement n'en dépend.
@@ -4888,6 +4978,12 @@ async function main(): Promise<void> {
             >,
           }
         : {}),
+      // ⚠️ AGENTS MCP DÉDIÉS (case « via un agent dédié ») : les serveurs cochés
+      // n'exposent QUE leur outil unique `agent_mcp_<serveur>`.
+      ...(() => {
+        const agents = agentsMcpDuBot(botDuRun);
+        return agents !== undefined ? { agentsMcp: agents } : {};
+      })(),
       // ⚠️ Sans worker lourd (profil restreint), `delegation` est ABSENT : le host n'a
       // donc ni port de délégation, ni outil `delegate` (retiré aussi par le profil).
       ...(delegation ? { delegation } : {}),
@@ -5059,6 +5155,12 @@ async function main(): Promise<void> {
                 >,
               }
             : {}),
+          // ⚠️ AGENTS MCP DÉDIÉS DE CE BOT (ses serveurs cochés, ses jetons) :
+          // jamais ceux du bot du run.
+          ...(() => {
+            const agents = agentsMcpDuBot(botId);
+            return agents !== undefined ? { agentsMcp: agents } : {};
+          })(),
           ...(configBot !== undefined ? { config: configBot } : {}),
           ...(outils !== undefined ? { outils } : {}),
           // ⚠️ FICHIER D'AMORÇAGE HISTORIQUE (`<state>/personality.md`) : sans lui,

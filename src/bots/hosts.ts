@@ -172,6 +172,13 @@ export interface HostDemarrable {
    * `YUKI_MCP_<BOT>__<SERVEUR>`).
    */
   readonly outilsMcp?: PiHostOptions["outilsMcp"];
+  /**
+   * ⚠️ SERVEURS MCP EN « AGENT DÉDIÉ » DE CE BOT (case
+   * `mcp.serveurs[].agentDedie`) : un port par serveur, exposé au modèle sous
+   * `agent_mcp_<serveur>`. Absent ⇒ aucun outil `agent_mcp_*` — jamais ceux d'un
+   * autre bot (ses serveurs, ses jetons).
+   */
+  readonly agentsMcp?: PiHostOptions["agentsMcp"];
 }
 
 /** Ce qu'un bot apporte à la construction de son host (jamais celui d'un autre). */
@@ -244,6 +251,11 @@ export interface ContexteHostBot {
    * (`src/mcp/preparation.ts`). Absent ⇒ aucun outil `mcp_*` enregistré ici.
    */
   readonly outilsMcp?: PiHostOptions["outilsMcp"];
+  /**
+   * ⚠️ SERVEURS MCP EN « AGENT DÉDIÉ » DE CE BOT (case `agentDedie`) : un port
+   * par serveur. Absent ⇒ aucun outil `agent_mcp_*` enregistré ici.
+   */
+  readonly agentsMcp?: PiHostOptions["agentsMcp"];
 }
 
 /**
@@ -350,6 +362,8 @@ export function portsHostBot(
       : {}),
     // ⚠️ OUTILS MCP de CE bot (lot 3) : posés avec le host, jamais pendant un tour.
     ...(contexte.outilsMcp !== undefined ? { outilsMcp: contexte.outilsMcp } : {}),
+    // ⚠️ AGENTS MCP DÉDIÉS de CE bot : posés avec le host, jamais pendant un tour.
+    ...(contexte.agentsMcp !== undefined ? { agentsMcp: contexte.agentsMcp } : {}),
     // ⚠️ RÈGLES : MÊME résolution que la personnalité — fichier DU BOT, puis
     // fichier d'INSTANCE, puis rien. Le port relit à CHAQUE tour (à chaud) : il
     // n'y a donc pas de copie figée. Le fichier du bot manquait pour le bot de la
@@ -466,6 +480,9 @@ export function optionsHostBot(
   // jetons). Hériter de ceux du bot du run appellerait le serveur d'un autre
   // avec le jeton d'un autre.
   poserSinonRetirer(options, "outilsMcp", ports.outilsMcp);
+  // ⚠️ AGENTS MCP DÉDIÉS : même raison que les outils MCP — les serveurs et leurs
+  // jetons sont CEUX DE CE BOT, jamais hérités du bot du run.
+  poserSinonRetirer(options, "agentsMcp", ports.agentsMcp);
   poserSinonRetirer(options, "reactions", ports.reactions);
   poserSinonRetirer(options, "conversationArchive", ports.conversationArchive);
   poserSinonRetirer(options, "heritage", ports.heritage);

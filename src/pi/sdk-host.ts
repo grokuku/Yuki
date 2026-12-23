@@ -99,6 +99,7 @@ import { createConsignesExtensionFactory } from "./sdk/consignes-extension.js";
 import { createPromptDuTourExtensionFactory } from "./sdk/prompt-du-tour-extension.js";
 import { createConsignesTools } from "./sdk/consignes-tools.js";
 import { createMcpTools } from "./sdk/mcp-tools.js";
+import { createAgentMcpTools } from "./sdk/mcp-agent-tools.js";
 import { createHeritageExtensionFactory } from "./sdk/heritage-extension.js";
 import { createHeritageTools } from "./sdk/heritage-tools.js";
 import { createConversationArchiveTools } from "./sdk/conversation-archive-tools.js";
@@ -2169,6 +2170,13 @@ export function createSdkPiHost(options: PiHostOptions): PiHost {
       // filtre `customTools` par les noms autorisés) — et elle ne le contient
       // que si la capacité `mcp` est ouverte.
       customTools.push(...createMcpTools(options.outilsMcp));
+    }
+    if (options.agentsMcp && options.agentsMcp.length > 0) {
+      // ⚠️ SERVEURS MCP EN « AGENT DÉDIÉ » : UNE définition par serveur
+      // (`agent_mcp_<serveur>`). Les N outils de ces serveurs ne sont NI dans
+      // `outilsMcp` (donc pas de définition ici) NI dans l'allowlist du bot : ils
+      // vivent dans la session éphémère du sous-agent (`mcp-agent-worker.ts`).
+      customTools.push(...createAgentMcpTools(options.agentsMcp));
     }
     if (options.conversationArchive) {
       // Archive des conversations MISES DE CÔTÉ : RECHERCHE PLEIN TEXTE en

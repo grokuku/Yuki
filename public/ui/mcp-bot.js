@@ -97,7 +97,13 @@ function lireListe(brut) {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((item) => item && typeof item === "object")
-      .map((item) => ({ nom: String(item.nom ?? ""), url: String(item.url ?? "") }));
+      .map((item) => ({
+        nom: String(item.nom ?? ""),
+        url: String(item.url ?? ""),
+        // ⚠️ Case « via un agent dédié » : booléen du serveur (`mcp.serveurs`).
+        // Toute valeur qui n'est pas `true` vaut « décochée » (défaut du schéma).
+        agentDedie: item.agentDedie === true,
+      }));
   } catch {
     return [];
   }
@@ -270,6 +276,48 @@ export function initMcpBotPanel(deps) {
         ? `Jeton enregistré au coffre sous « ${nomSecret} » (il n'est jamais réaffiché).`
         : `Aucun jeton pour ce serveur : nom du coffre ${nomSecret}.`;
 
+    // ── CASE « VIA UN AGENT DÉDIÉ » (par serveur, `mcp.serveurs[].agentDedie`) ──
+    // ⚠️ ÉCRITE DANS LA CONFIG DU BOT (`PUT /api/bots/<id>/config`), jamais dans
+    // `/api/config` : c'est une dimension PAR SERVEUR d'UN bot.
+    const idAgent = `mcp-agent-${nom}`;
+    const caseAgent = h("input", { type: "checkbox", id: idAgent });
+    caseAgent.checked = serveur.agentDedie === true;
+    const etatAgent = h("p", { class: "config-helper" });
+    etatAgent.textContent = caseAgent.checked
+      ? `Agent dédié ACTIF : ${botNom} ne verra que l'outil unique ` +
+        `agent_mcp_${nom}, et les outils du serveur seront utilisés par un ` +
+        "sous-agent (son propre contexte)."
+      : `Agent dédié inactif : ${botNom} voit directement les outils du serveur ` +
+        "(mcp_<serveur>_<outil>).";
+    caseAgent.addEventListener("change", () => {
+      void (async () => {
+        const actif = caseAgent.checked === true;
+        caseAgent.disabled = true;
+        statutListe.textContent = "Enregistrement…";
+        try {
+          const suivante = etat.serveurs.map((entree) =>
+            entree.nom === nom
+              ? { nom: entree.nom, url: entree.url, agentDedie: actif }
+              : entree,
+          );
+          await ecrireServeurs(suivante);
+          statutListe.textContent =
+            `Serveur « ${nom} » : agent dédié ${actif ? "activé" : "désactivé"}. ` +
+            "La liste des outils d'un bot est figée au démarrage : redémarrez le " +
+            "gateway pour que ce réglage prenne effet.";
+          await refresh();
+        } catch (error) {
+          // ⚠️ Échec ⇒ la case reprend l'état RÉEL (aucune case qui mente).
+          caseAgent.checked = !actif;
+          statutListe.textContent = "";
+          await report("Agent dédié non enregistré", error);
+        } finally {
+          caseAgent.disabled = false;
+          render();
+        }
+      })();
+    });
+
     const enregistrerUrl = h("button", {
       class: "button button--small",
       type: "button",
@@ -282,7 +330,9 @@ export function initMcpBotPanel(deps) {
         enregistrerUrl.disabled = true;
         try {
           const suivante = etat.serveurs.map((entree) =>
-            entree.nom === nom ? { nom: entree.nom, url } : entree,
+            entree.nom === nom
+              ? { nom: entree.nom, url, agentDedie: entree.agentDedie === true }
+              : entree,
           );
           await ecrireServeurs(suivante);
           statutListe.textContent =
@@ -420,6 +470,24 @@ export function initMcpBotPanel(deps) {
         effacerJeton,
       ]),
       jetonEtat,
+      h("div", { class: "config-row" }, [
+        h("label", { class: "config-label", for: idAgent }, [
+          caseAgent,
+          " Confier ce serveur à un agent dédié",
+        ]),
+      ]),
+      etatAgent,
+      h("p", {
+        class: "config-helper",
+        text:
+          "Case cochée : le bot ne voit qu'UN outil pour ce serveur " +
+          "(agent_mcp_<serveur>) qui prend une demande en langage naturel ; les " +
+          "outils du serveur sont alors utilisés par un sous-agent, dans son propre " +
+          "contexte — ils n'encombrent plus le prompt du bot. Case décochée : le bot " +
+          "voit directement les outils du serveur (mcp_<serveur>_<outil>). Dans les " +
+          "deux cas, la capacité MCP reste nécessaire, et le changement ne prend " +
+          "effet qu'après un redémarrage du gateway.",
+      }),
       h("div", { class: "config-actions" }, [supprimer]),
     ]);
   }
@@ -430,7 +498,13 @@ export function initMcpBotPanel(deps) {
       method: "PUT",
       headers: BOT_WRITE_HEADERS,
       body: JSON.stringify({
-        [CLE_SERVEURS_MCP]: JSON.stringify(serveurs.map((s) => ({ nom: s.nom, url: s.url }))),
+        [CLE_SERVEURS_MCP]: JSON.stringify(
+          serveurs.map((s) => ({
+            nom: s.nom,
+            url: s.url,
+            agentDedie: s.agentDedie === true,
+          })),
+        ),
       }),
     });
   }
@@ -485,7 +559,7 @@ export function initMcpBotPanel(deps) {
       ajouter.disabled = true;
       statutAjout.textContent = "Enregistrement…";
       try {
-        await ecrireServeurs([...etat.serveurs, { nom, url }]);
+        await ecrireServeurs([...etat.serveurs, { nom, url, agentDedie: false }]);
         nomInput.value = "";
         nouvelleUrl.value = "";
         statutAjout.textContent = `Serveur « ${nom} » ajouté. Enregistrez maintenant son jeton.`;
@@ -573,6 +647,18 @@ export function initMcpBotPanel(deps) {
             (outils.length > 0 ? ` : ${outils.join(", ")}` : " (aucun outil annoncé)."),
         }),
       );
+      // ⚠️ Un serveur confié à un agent dédié garde ses N outils côté serveur :
+      // ils ne sont PAS exposés au bot, l'écran doit le dire.
+      if (suivi.agentDedie === true) {
+        enfants.push(
+          h("p", {
+            class: "config-helper",
+            text:
+              "Agent dédié : ce bot ne voit que l'outil unique agent_mcp_<serveur> ; " +
+              "les outils ci-dessus sont utilisés dans le contexte du sous-agent.",
+          }),
+        );
+      }
     } else {
       const code = typeof suivi.code === "string" && suivi.code !== "" ? ` (${suivi.code})` : "";
       enfants.push(

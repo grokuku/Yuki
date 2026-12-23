@@ -1464,6 +1464,17 @@ export const CONFIG_SCHEMA: Readonly<Record<string, FieldDescriptor>> = {
       // `[a-z0-9-]` du schéma, unique dans la liste (`duplicate_id`).
       { cle: "nom", type: "string", identifiant: true, unique: true, requis: true },
       { cle: "url", type: "string", httpUrl: true, requis: true },
+      // ⚠️ CASE « VIA UN AGENT DÉDIÉ » (défaut `false` — un booléen absent est
+      // normalisé à `false` par `validateListe`) :
+      //  - `false` ⇒ comportement du lot 3 : les N outils du serveur sont exposés
+      //    directement au bot (`mcp_<serveur>_<outil>`) ;
+      //  - `true` ⇒ le bot ne voit QUE l'outil unique `agent_mcp_<serveur>` ; les N
+      //    outils sont exécutés dans le contexte d'un sous-agent (worker lourd).
+      // ⚠️ Découvrir les outils reste AU DÉMARRAGE : changer cette case n'agit
+      // qu'après un rechargement (comme le reste de `mcp.serveurs`).
+      // ⚠️ Un champ inconnu reste REFUSÉ (`unknown_item_field`) : la liste des
+      // propriétés d'un serveur est close (`items`), pas un sac libre.
+      { cle: "agentDedie", type: "bool" },
     ],
   },
 };

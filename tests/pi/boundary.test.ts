@@ -80,6 +80,12 @@ const SDK_ALLOWLIST = [
   // (aucun type du SDK ni de typebox ne sort de `src/pi/**`) et le schéma vient
   // du serveur (`Type.Unsafe`).
   "src/pi/sdk/mcp-tools.ts",
+  // ⚠️ AJOUTÉ (case `mcp.serveurs[].agentDedie`) : OUTIL UNIQUE d'un serveur MCP
+  // confié à un AGENT DÉDIÉ (`agent_mcp_<serveur>`) — une définition d'outil par
+  // serveur. Même périmètre étroit que `mcp-tools.ts` : elle n'importe que des
+  // TYPES de `src/mcp/agent-dedie.ts` (aucun type du SDK ni de typebox ne sort de
+  // `src/pi/**`).
+  "src/pi/sdk/mcp-agent-tools.ts",
 ].map((path) => path.split("/").join(sep));
 
 const SDK_IMPORT =

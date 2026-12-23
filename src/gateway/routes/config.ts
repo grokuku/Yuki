@@ -1521,6 +1521,10 @@ function handleBotMcp(deps: ConfigApiDeps, botId: string): ConfigHttpResponse {
     serveurs: etat.map((serveur) => ({
       nom: serveur.nom,
       url: serveur.url,
+      // ⚠️ Case « via un agent dédié » de CE serveur : l'interface peut ainsi
+      // dire que ses outils ne sont PAS exposés au bot (ils vivent dans le
+      // sous-agent) au lieu de laisser croire à un échec.
+      agentDedie: serveur.agentDedie === true,
       ok: serveur.ok,
       outils: [...serveur.outils],
       ...(serveur.code !== undefined ? { code: serveur.code } : {}),

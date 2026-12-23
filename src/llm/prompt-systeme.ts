@@ -25,7 +25,7 @@
  * ⚠️ Aucun import SDK/typebox : données pures, testable sans SDK.
  */
 
-import { PREFIXE_NOM_OUTIL_MCP } from "../mcp/noms.js";
+import { PREFIXE_AGENT_MCP, PREFIXE_NOM_OUTIL_MCP } from "../mcp/noms.js";
 
 /** Balise du bloc d'identité (nom du bot). */
 export const IDENTITY_TAG = "identite";
@@ -121,6 +121,20 @@ export const PHRASE_OUTIL_MCP =
   "outil, avec les arguments attendus par son serveur.";
 
 /**
+ * Phrase de l'outil UNIQUE d'un serveur en « agent dédié » (`agent_mcp_<serveur>`,
+ * case `mcp.serveurs[].agentDedie`).
+ *
+ * ⚠️ Le nom du serveur ne dit pas ce qu'il sait faire : la description JOINte à
+ * l'outil porte les groupes d'outils annoncés par `tools/list` (jamais ici, où le
+ * serveur n'est pas connu au moment de compiler la phrase).
+ */
+export const PHRASE_AGENT_MCP =
+  "Outil unique d'un serveur MCP confié à un AGENT DÉDIÉ : ses outils ne sont pas " +
+  "exposés ici, ils sont utilisés dans le contexte du sous-agent. Donne-lui une " +
+  "demande en langage naturel (et le contexte utile) : sa description, jointe à " +
+  "l'outil, dit ce que le serveur sait faire.";
+
+/**
  * Phrase d'un outil (repli explicite si sa description manque).
  *
  * ⚠️ Un outil MCP ne tombe JAMAIS sur `PHRASE_OUTIL_INCONNU` : le préfixe `mcp_`
@@ -130,7 +144,12 @@ export const PHRASE_OUTIL_MCP =
 export function phraseOutil(nom: string): string {
   const enregistree = PHRASES_OUTILS[nom];
   if (enregistree !== undefined) return enregistree;
-  return nom.startsWith(PREFIXE_NOM_OUTIL_MCP) ? PHRASE_OUTIL_MCP : PHRASE_OUTIL_INCONNU;
+  if (nom.startsWith(PREFIXE_NOM_OUTIL_MCP)) return PHRASE_OUTIL_MCP;
+  // ⚠️ L'outil unique d'un serveur en « agent dédié » ne tombe pas non plus sur
+  // `PHRASE_OUTIL_INCONNU` : sinon le bloc <outils> annoncerait « description pas
+  // encore enregistrée » pour un outil parfaitement décrit.
+  if (nom.startsWith(PREFIXE_AGENT_MCP)) return PHRASE_AGENT_MCP;
+  return PHRASE_OUTIL_INCONNU;
 }
 
 /** Rôle du prompt : le léger converse, le lourd exécute. */

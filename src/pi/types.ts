@@ -28,6 +28,8 @@ import type { MemoryPort } from "../memory/types.js";
 import type { RulesPort } from "../rules/types.js";
 import type { PortConsignes } from "../consignes/index.js";
 import type { PortOutilsMcp } from "../mcp/decouverte.js";
+// ⚠️ TYPE seulement : `src/mcp/agent-dedie.ts` n'importe ni SDK ni typebox.
+import type { PortAgentMcp } from "../mcp/agent-dedie.js";
 import type { PortPromptDuTour } from "../llm/prompt-du-tour.js";
 import type { ReactionsPort } from "../reactions/types.js";
 import type {
@@ -154,6 +156,20 @@ export interface PiHostOptions {
    * ⚠️ La liste est FIGÉE au démarrage : elle n'est jamais relue pendant un tour.
    */
   outilsMcp?: PortOutilsMcp;
+  /**
+   * SERVEURS MCP en « AGENT DÉDIÉ » (case `mcp.serveurs[].agentDedie`) : un port
+   * par serveur concerné, exposé au bot sous UN SEUL nom (`agent_mcp_<serveur>`).
+   *
+   * Présent ⇒ la façade fabrique une définition par serveur
+   * (`src/pi/sdk/mcp-agent-tools.ts`) dont l'exécution passe par un SOUS-AGENT
+   * (worker lourd, `src/pi/sdk/mcp-agent-worker.ts`) qui porte les N outils du
+   * serveur dans son propre contexte. Absent ⇒ aucun outil `agent_mcp_*` (et
+   * l'allowlist n'en contient aucun : les deux disent la même chose).
+   *
+   * ⚠️ Les N outils de ces serveurs ne sont PAS dans `outilsMcp` : ils ne sont
+   * exposés ni au modèle, ni à l'allowlist du bot.
+   */
+  agentsMcp?: readonly PortAgentMcp[];
   /** Source d'événements additionnels (délégation) relayée sur le bus. */
   eventSource?: PiEventSource;
   /**

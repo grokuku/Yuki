@@ -5,7 +5,10 @@
  *                  serveur sans état), délais et plafonds bornés, erreurs typées ;
  *  - `types.ts`  : le vocabulaire du transport (requête/réponse JSON-RPC, outils,
  *                  résultat d'appel) et les erreurs `McpError` ;
- *  - `noms.ts`   : le nom d'outil exposé au modèle (`mcp_<serveur>_<outil>`) ;
+ *  - `noms.ts`   : le nom d'outil exposé au modèle (`mcp_<serveur>_<outil>`, et
+ *                  `agent_mcp_<serveur>` pour un serveur en « agent dédié ») ;
+ *  - `agent-dedie.ts` : la case `agentDedie` : description de l'outil unique
+ *    (GROUPES d'outils du serveur), consigne et port du sous-agent dédié ;
  *  - `jetons.ts` : le nom du jeton dans le coffre (`YUKI_MCP_<BOT>__<SERVEUR>`) ;
  *  - `decouverte.ts` : la découverte des outils AU DÉMARRAGE (par serveur, jamais
  *    pendant un tour), le TEST d'un serveur à la demande (`testerServeurMcp`,
@@ -34,7 +37,26 @@ export {
   type OptionsClientMcp,
 } from "./client.js";
 
-export { PREFIXE_NOM_OUTIL_MCP, nomOutilMcp, slugOutilMcp } from "./noms.js";
+export {
+  PREFIXE_AGENT_MCP,
+  PREFIXE_NOM_OUTIL_MCP,
+  nomAgentMcp,
+  nomOutilMcp,
+  slugOutilMcp,
+} from "./noms.js";
+
+export {
+  consigneAgentMcp,
+  descriptionAgentMcp,
+  groupesOutilsMcp,
+  type AgentMcpDedie,
+  type ExecuteurAgentMcp,
+  type GroupeOutilsMcp,
+  type OptionsAppelAgentMcp,
+  type OutilNommeMcp,
+  type PortAgentMcp,
+  type ResultatAgentMcp,
+} from "./agent-dedie.js";
 
 export {
   BORNE_OUTIL_MCP_SECONDES,

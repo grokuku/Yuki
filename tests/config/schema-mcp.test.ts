@@ -4,8 +4,9 @@
  * Ce que ce fichier verrouille :
  *  ① la clé existe, en portée `bot`, `type: "liste"`, `apply: "hot"` — la liste
  *    des serveurs MCP appartient à UN bot et s'applique à chaud ;
- *  ② DEUX champs par serveur, et RIEN D'AUTRE : `nom` (identifiant unique) et
- *    `url` (URL http/https complète) — le JETON vit au coffre
+ *  ② DEUX champs pour l'identité et la destination — `nom` (identifiant unique)
+ *    et `url` (URL http/https complète) — plus la CASE `agentDedie` (booléen,
+ *    défaut `false`, « via un agent dédié »). Le JETON, lui, vit au coffre
  *    (`YUKI_MCP_<BOT>__<SERVEUR>`), jamais dans `config.json` ;
  *  ③ validation : nom unique par bot, url valide, doublons et propriétés
  *    inconnues REFUSÉS (jamais ignorés en silence) ;
@@ -48,15 +49,20 @@ describe("① `mcp.serveurs` : une liste PAR BOT, appliquée à chaud", () => {
   });
 });
 
-describe("② deux champs par serveur, et rien d'autre", () => {
-  it("les champs déclarés sont EXACTEMENT `nom` et `url`", () => {
+describe("② deux champs par serveur + la case `agentDedie` (rien d'autre)", () => {
+  it("les champs déclarés sont EXACTEMENT `nom`, `url` et `agentDedie`", () => {
     const descriptor = CONFIG_SCHEMA["mcp.serveurs"] as FieldDescriptor;
     const items = descriptor.items ?? [];
-    expect(items.map((champ) => champ.cle)).toEqual(["nom", "url"]);
+    expect(items.map((champ) => champ.cle)).toEqual(["nom", "url", "agentDedie"]);
     const nom = items.find((champ) => champ.cle === "nom");
     const url = items.find((champ) => champ.cle === "url");
+    const agentDedie = items.find((champ) => champ.cle === "agentDedie");
     expect(nom).toMatchObject({ type: "string", identifiant: true, unique: true, requis: true });
     expect(url).toMatchObject({ type: "string", httpUrl: true, requis: true });
+    // ⚠️ La case est un BOOLÉEN FACULTATIF (absente ⇒ `false`) : un serveur
+    // déclaré sans elle garde le comportement direct (N outils exposés).
+    expect(agentDedie).toMatchObject({ type: "bool" });
+    expect(agentDedie?.requis).toBeUndefined();
     // ⚠️ AUCUN champ `jeton`/`token`/`secret` dans le schéma : le jeton va au
     // coffre (`src/mcp/jetons.ts`), sinon il serait publié en clair dans
     // `GET /api/bots/<id>/config`, qui sert la liste entière pour l'édition.
@@ -72,6 +78,47 @@ describe("② deux champs par serveur, et rien d'autre", () => {
     ]);
     expect(resultat.ok).toBe(false);
     expect(resultat.ok === false ? resultat.code : "").toBe("unknown_item_field");
+    // ⚠️ La case `agentDedie` n'ouvre PAS la liste des propriétés : un champ
+    // inconnu reste refusé à côté d'elle.
+    const avecCase = validateField("mcp.serveurs", [
+      {
+        nom: "comfyui",
+        url: "https://comfy.exemple.fr/mcp",
+        agentDedie: true,
+        outilsExposes: 38,
+      },
+    ]);
+    expect(avecCase.ok).toBe(false);
+    expect(avecCase.ok === false ? avecCase.code : "").toBe("unknown_item_field");
+  });
+
+  it("la case `agentDedie` est VALIDÉE : booléen accepté, autre type refusé", () => {
+    const vrai = validateField("mcp.serveurs", [
+      { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: true },
+    ]);
+    expect(vrai.ok).toBe(true);
+    expect(vrai.ok === true ? vrai.value : "").toBe(
+      JSON.stringify([
+        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: true },
+      ]),
+    );
+    // Absente ⇒ `false` (défaut) : la forme écrite ne dépend pas de la façon dont
+    // l'interface a omis la propriété.
+    const absente = validateField("mcp.serveurs", [
+      { nom: "comfyui", url: "https://comfy.exemple.fr/mcp" },
+    ]);
+    expect(absente.ok === true ? absente.value : "").toBe(
+      JSON.stringify([
+        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: false },
+      ]),
+    );
+    for (const mauvaise of ["oui", 1, {}, []]) {
+      const refus = validateField("mcp.serveurs", [
+        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: mauvaise },
+      ]);
+      expect(refus.ok, JSON.stringify(mauvaise)).toBe(false);
+      expect(refus.ok === false ? refus.code : "").toBe("invalid_bool");
+    }
   });
 });
 
@@ -82,11 +129,11 @@ describe("③ validation : nom unique par bot, url valide", () => {
       { nom: "notes", url: "http://127.0.0.1:8765/mcp" },
     ]);
     expect(resultat.ok).toBe(true);
-    // L'ordre des clés suit la DÉCLARATION (`nom` puis `url`), pas la saisie.
+    // L'ordre des clés suit la DÉCLARATION (`nom`, `url`, `agentDedie`), pas la saisie.
     expect(resultat.ok === true ? resultat.value : "").toBe(
       JSON.stringify([
-        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp" },
-        { nom: "notes", url: "http://127.0.0.1:8765/mcp" },
+        { nom: "comfyui", url: "https://comfy.exemple.fr/mcp", agentDedie: false },
+        { nom: "notes", url: "http://127.0.0.1:8765/mcp", agentDedie: false },
       ]),
     );
   });

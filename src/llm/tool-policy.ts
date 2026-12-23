@@ -248,6 +248,17 @@ export type ConsigneToolName =
 export const PREFIXE_OUTIL_MCP = "mcp_";
 
 /**
+ * PRÉFIXE de l'outil UNIQUE d'un serveur en « agent dédié » (case
+ * `mcp.serveurs[].agentDedie`) : `agent_mcp_<serveur>`.
+ *
+ * ⚠️ Miroir de `PREFIXE_AGENT_MCP` (`src/mcp/noms.ts`) — une seule convention,
+ * deux fichiers qui doivent dire la même chose. Un « agent dédié » n'est PAS un
+ * outil du serveur : c'est l'outil qui fait exécuter les N outils du serveur par
+ * un sous-agent. D'où un préfixe distinct, ouvert par la MÊME capacité `mcp`.
+ */
+export const PREFIXE_AGENT_MCP = "agent_mcp_";
+
+/**
  * Outil MCP : son nom vient du SERVEUR (découvert à l'exécution, lot 3), il n'est
  * donc pas énumérable ici.
  *
@@ -649,7 +660,11 @@ export const OUTILS_DES_CAPACITES: Readonly<Record<CapaciteBot, CapaciteOutils>>
   mcp: {
     builtins: [],
     custom: [],
-    prefixes: [PREFIXE_OUTIL_MCP],
+    // ⚠️ DEUX PRÉFIXES, UNE SEULE CAPACITÉ : les N outils d'un serveur exposé
+    // directement (`mcp_…`) ET l'outil unique d'un serveur en « agent dédié »
+    // (`agent_mcp_…`). Sans elle, NI l'un NI l'autre n'est autorisé — la capacité
+    // `mcp` reste le seul interrupteur.
+    prefixes: [PREFIXE_OUTIL_MCP, PREFIXE_AGENT_MCP],
   },
 };
 
@@ -1235,6 +1250,10 @@ function nomsDuGroupe(groupe: RemoteToolGroup): CustomToolName[] {
  */
 export function remoteToolGroup(nom: string): RemoteToolGroup | undefined {
   if (nom.startsWith(PREFIXE_OUTIL_MCP)) return "mcp";
+  // ⚠️ L'outil unique d'un serveur en « agent dédié » (`agent_mcp_…`) appartient
+  // au MÊME groupe : un canal ne peut donc pas davantage atteindre un serveur MCP
+  // par ce chemin que par l'ancien.
+  if (nom.startsWith(PREFIXE_AGENT_MCP)) return "mcp";
   return (REMOTE_TOOL_GROUP_OF as Record<string, RemoteToolGroup | undefined>)[nom];
 }
 

@@ -86,9 +86,11 @@ export {
   toolAllowlist,
   toolAllowlistForChat,
   TOOL_POLICY,
-  // ⚠️ PRÉFIXE des outils MCP (`mcp_<serveur>_<outil>`) : public, c'est lui qui
-  // décide de ce que la capacité `mcp` ouvre (lot 2).
+  // ⚠️ PRÉFIXES des outils MCP (lot 2) : publics, ce sont eux qui décident de ce
+  // que la capacité `mcp` ouvre — `mcp_<serveur>_<outil>` (serveur exposé
+  // directement) et `agent_mcp_<serveur>` (serveur en « agent dédié »).
   PREFIXE_OUTIL_MCP,
+  PREFIXE_AGENT_MCP,
 } from "./tool-policy.js";
 export type {
   AgentDirectoryToolName,

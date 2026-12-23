@@ -57,6 +57,8 @@ import {
 import { getSharedModelRuntime, liveValue, resolveSdkModel, sdkModelSupportsImages } from "./model-runtime.js";
 import type { VisionDescriber } from "../../files/vision-fallback.js";
 import { createListFilesTool } from "./list-files-tool.js";
+import { createMcpTools } from "./mcp-tools.js";
+import type { PortOutilsMcp } from "../../mcp/decouverte.js";
 import { createImageTools, type ImageToolPort } from "./image-tools.js";
 import { createImageBudgetExtensionFactory } from "./image-budget-extension.js";
 import { createConversationArchiveTools } from "./conversation-archive-tools.js";
@@ -308,6 +310,18 @@ export interface SdkHeavyWorkerConfig {
    * est celui du bot, résolu à chaque job.
    */
   conversationArchive?: () => ConversationArchivePort | undefined;
+  /**
+   * Port d'OUTILS MCP du job (`mcp_<serveur>_<outil>`), pour un worker DÉDIÉ à
+   * un serveur MCP (case « via un agent dédié », `mcp.serveurs[].agentDedie`).
+   *
+   * ⚠️ Prèsent ⇒ le worker porte les N outils de CE port (même fabrique que le
+   * host, `createMcpTools`) ; ils ne sont atteignables que si `tools` les
+   * contient (l'allowlist du sous-agent). Absent ⇒ aucun outil MCP ajouté — le
+   * worker lourd ordinaire n'en a donc toujours pas.
+   * ⚠️ Une FONCTION est relue à CHAQUE job, comme `tools` : le port n'est jamais
+   * figé à la construction du worker.
+   */
+  mcp?: () => PortOutilsMcp | undefined;
   /**
    * Fabrique de session éphémère. Injectable pour les TESTS (défaut :
    * `createEphemeralSession`). Permet d'exercer le câblage des outils d'action
@@ -809,6 +823,12 @@ export function createSdkHeavyWorker(config: SdkHeavyWorkerConfig): HeavyWorker 
         onFileProduced,
         request.origine,
       );
+      // ⚠️ OUTILS MCP DU SOUS-AGENT DÉDIÉ (`mcp` de `SdkHeavyWorkerConfig`) : même
+      // fabrique que le host (`createMcpTools`), port RESTREINT à un serveur. Le
+      // SDK les filtre ensuite par l'allowlist (`tools`) : un outil hors de cette
+      // liste n'existe pas dans la session.
+      const portMcp = config.mcp?.();
+      if (portMcp !== undefined) actionTools.push(...createMcpTools(portMcp));
       // ⚠️ MÊME BORNE D'IMAGES QUE LA SESSION LÉGÈRE (`sdk-host.ts`) : une
       // tâche qui lit trois images les ferait sinon repartir toutes les trois
       // dans chaque appel modèle de sa boucle d'outils.

@@ -45,7 +45,14 @@ export interface BotMcpDeclare {
 export interface PreparationMcp {
   /** Service MCP d'un bot (port des outils + clients initialisés), par `botId`. */
   readonly services: ReadonlyMap<string, ServiceMcp>;
-  /** Noms EXPOSÉS (`mcp_<serveur>_<outil>`) par `botId` — contenu de l'allowlist. */
+  /**
+   * NOMS EXPOSÉS (`mcp_<serveur>_<outil>` et, pour un serveur en « agent dédié »,
+   * `agent_mcp_<serveur>`) par `botId` — contenu de l'allowlist.
+   *
+   * ⚠️ Un serveur dont la case `agentDedie` est cochée n'apporte PAS ses N noms
+   * ici : il apporte UNIQUEMENT le nom de son outil unique. Sinon le bot verrait
+   * les N outils ET l'outil unique (deux chemins pour la même action).
+   */
   readonly outilsParBot: ReadonlyMap<string, readonly string[]>;
   /** État de la découverte par `botId` (un serveur en échec y figure, avec sa cause). */
   readonly etatParBot: ReadonlyMap<string, readonly EtatServeurMcp[]>;
@@ -119,12 +126,14 @@ export async function preparerMcpDesBots(
   for (const resultat of resultats) {
     if (resultat === undefined) continue;
     const { botId, service } = resultat;
-    if (service.outils.length > 0) {
+    if (service.outils.length > 0 || service.agentsDedies.length > 0) {
       services.set(botId, service);
-      outilsParBot.set(
-        botId,
-        service.outils.map((outil) => outil.nom),
-      );
+      outilsParBot.set(botId, [
+        ...service.outils.map((outil) => outil.nom),
+        // ⚠️ UN SEUL nom par serveur en « agent dédié » (`agent_mcp_<serveur>`),
+        // jamais ses N outils : ils vivent dans le contexte du sous-agent.
+        ...service.agentsDedies.map((agent) => agent.nom),
+      ]);
     }
     etatParBot.set(botId, service.etat);
   }

@@ -71,6 +71,15 @@ export interface OptionsPromptLourd {
   readonly regles?: PortReglesBot;
   /** Allowlist FINALE du bot (la même que sa politique d'outils). */
   readonly outils: readonly string[];
+  /**
+   * Bloc de CONSIGNE propre à ce run, posé APRÈS les outils et AVANT les règles.
+   *
+   * ⚠️ Sert au sous-agent DÉDIÉ à un serveur MCP (`agent_mcp_<serveur>`, case
+   * `agentDedie` : `consigneAgentMcp`, `src/mcp/agent-dedie.ts`) : il dit ce que
+   * le sous-agent est, ce qu'il peut utiliser, et qu'il ne voit pas la
+   * conversation. Vide / absent ⇒ aucun bloc (le prompt est inaltéré).
+   */
+  readonly consigne?: string;
   readonly logger?: LoggerPromptLourd;
 }
 
@@ -156,9 +165,13 @@ export function composerPromptLourd(options: OptionsPromptLourd): string {
     lireConsignes(options.consignes, options.botId, options.logger),
   );
 
+  // ⚠️ CONSIGNE DE CE RUN (sous-agent dédié à un serveur MCP) : après les outils,
+  // avant les règles (qui gardent le dernier mot).
+  const avecConsigne = ajouterReglesEnDernier(avecConsignes, options.consigne ?? "");
+
   // règles EN DERNIER (elles priment)
   return ajouterReglesEnDernier(
-    avecConsignes,
+    avecConsigne,
     lireRegles(options.regles, options.botId, options.logger),
   );
 }

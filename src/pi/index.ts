@@ -120,6 +120,12 @@ export type { SdkLibrarianSynthesizerConfig } from "./sdk/librarian-synthesizer.
 
 export { sanitizeErrorText } from "./events.js";
 
+// SUB-AGENT DÉDIÉ À UN SERVEUR MCP (case `mcp.serveurs[].agentDedie`) : le
+// worker lourd exécute la demande dans son propre contexte, avec les N outils du
+// serveur. Port PUR (`ExecuteurAgentMcp`) : aucun type du SDK ne traverse la façade.
+export { createAgentMcpExecuteur } from "./sdk/mcp-agent-worker.js";
+export type { OptionsAgentMcpExecuteur } from "./sdk/mcp-agent-worker.js";
+
 // RUN DISTANT (canal) : jeu d'outils d'une réponse rédigée hors de la
 // conversation locale. Port PUR : la politique vient de `toolAllowlistForChat`
 // et les définitions restent OPAQUES (`unknown[]`) — aucun type du SDK ne

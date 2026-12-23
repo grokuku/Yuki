@@ -47,7 +47,8 @@
  */
 
 import { creerClientMcp, type ClientMcp, type OptionsClientMcp } from "./client.js";
-import { nomOutilMcp } from "./noms.js";
+import { consigneAgentMcp, descriptionAgentMcp, type AgentMcpDedie } from "./agent-dedie.js";
+import { nomAgentMcp, nomOutilMcp } from "./noms.js";
 import { nomSecretMcp } from "./jetons.js";
 import {
   isMcpError,
@@ -72,6 +73,19 @@ export interface ServeurMcpDeclare {
   readonly nom: string;
   /** URL complète de l'endpoint (`http://…/mcp`). */
   readonly url: string;
+  /**
+   * Case « via un agent dédié » de CE serveur (défaut : `false`).
+   *
+   * ⚠️ `false` ⇒ comportement du lot 3 : les N outils du serveur sont exposés
+   * directement (`mcp_<serveur>_<outil>`).
+   * `true` ⇒ le bot ne voit QUE l'outil unique `agent_mcp_<serveur>` ; les N
+   * outils sont exécutés par un sous-agent dédié (worker lourd).
+   *
+   * ⚠️ Optionnel dans le TYPE pour ne pas casser les appelants qui ne posent
+   * qu'un serveur (tests, sondages) : `undefined` vaut `false`, et
+   * `lireServeursMcp` pose TOUJOURS un booléen.
+   */
+  readonly agentDedie?: boolean;
 }
 
 /** Outil MCP DÉCOUVERT, prêt à être exposé au modèle. */
@@ -92,9 +106,15 @@ export interface OutilMcpExpose {
 export interface EtatServeurMcp {
   readonly nom: string;
   readonly url: string;
+  /** Vrai si la case « via un agent dédié » était cochée pour ce serveur. */
+  readonly agentDedie: boolean;
   /** Vrai si `initialize` ET `tools/list` ont réussi. */
   readonly ok: boolean;
-  /** Noms EXPOSÉS (`mcp_…`) annoncés par ce serveur (vide si échec). */
+  /**
+   * Noms EXPOSÉS (`mcp_…`) annoncés par ce serveur (vide si échec ; VIDE AUSSI
+   * quand un agent dédié porte ce serveur — ils ne sont alors pas exposés au bot,
+   * l'outil unique l'est : `agentDedie` le dit).
+   */
   readonly outils: readonly string[];
   /** Code d'échec (`McpError.code`), absent en cas de succès. */
   readonly code?: McpErrorCode;
@@ -124,6 +144,12 @@ export interface PortOutilsMcp {
 export interface ServiceMcp extends PortOutilsMcp {
   /** État par serveur DÉCLARÉ, dans l'ordre de déclaration. */
   readonly etat: readonly EtatServeurMcp[];
+  /**
+   * AGENTS DÉDIÉS (case `agentDedie` cochée) : un par serveur déclaré ainsi ET
+   * découvert avec succès. Leurs N outils ne sont PAS dans `outils` : seul
+   * l'outil unique `agent_mcp_<serveur>` (décrit ici) est exposé au bot.
+   */
+  readonly agentsDedies: readonly AgentMcpDedie[];
 }
 
 /** Journal minimal attendu (le `Logger` de l'application le satisfait). */
@@ -166,7 +192,9 @@ export function lireServeursMcp(brut: unknown): ServeurMcpDeclare[] {
     const nom = typeof objet.nom === "string" ? objet.nom.trim() : "";
     const url = typeof objet.url === "string" ? objet.url.trim() : "";
     if (nom === "" || url === "") continue;
-    serveurs.push({ nom, url });
+    // ⚠️ La case est lue ICI, et nulle part ailleurs : tout booléen non `true`
+    // (absent, `false`, valeur d'un store à moitié écrit) vaut « décochée ».
+    serveurs.push({ nom, url, agentDedie: objet.agentDedie === true });
   }
   return serveurs;
 }
@@ -197,7 +225,6 @@ interface ResultatServeur {
   /** Vrai si `initialize` a abouti : le serveur a RÉPONDU le protocole MCP. */
   readonly joignable: boolean;
 }
-
 /**
  * Sondage d'UN serveur : jeton → client → `initialize` → `tools/list`, le tout
  * borné par un minuteur PROPRE.
@@ -211,6 +238,8 @@ interface OptionsSondageServeur {
   readonly botId: string;
   readonly nom: string;
   readonly url: string;
+  /** Case « via un agent dédié » du serveur sondé (reportée dans l'`etat`). */
+  readonly agentDedie: boolean;
   readonly lireJeton: (nomSecret: string) => string | undefined;
   readonly creerClient: (options: OptionsClientMcp) => ClientMcp;
   readonly fetchImpl?: typeof fetch;
@@ -257,6 +286,7 @@ export async function decouvrirOutilsMcp(
       botId: options.botId,
       nom: serveur.nom.trim(),
       url: serveur.url.trim(),
+      agentDedie: serveur.agentDedie === true,
       lireJeton: options.lireJeton,
       creerClient: creer,
       ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
@@ -282,6 +312,7 @@ export async function decouvrirOutilsMcp(
 async function sonderServeur(options: OptionsSondageServeur): Promise<ResultatServeur> {
   const nom = options.nom;
   const url = options.url;
+  const agentDedie = options.agentDedie === true;
   const echec = (code: McpErrorCode, erreur: string, joignable = false): ResultatServeur => {
     options.logger?.warn?.(options.evenementEchec, {
       bot: options.botId,
@@ -291,7 +322,7 @@ async function sonderServeur(options: OptionsSondageServeur): Promise<ResultatSe
       error: erreur,
     });
     return {
-      etat: { nom, url, ok: false, outils: [], code, erreur },
+      etat: { nom, url, agentDedie, ok: false, outils: [], code, erreur },
       outils: [],
       joignable,
     };
@@ -356,6 +387,7 @@ async function sonderServeur(options: OptionsSondageServeur): Promise<ResultatSe
       etat: {
         nom,
         url,
+        agentDedie,
         ok: true,
         outils: outils.map((outil) => outil.nom),
       },
@@ -433,6 +465,7 @@ export async function testerServeurMcp(
     botId: options.botId,
     nom: options.serveur.nom.trim(),
     url: options.serveur.url.trim(),
+    agentDedie: options.serveur.agentDedie === true,
     lireJeton: options.lireJeton,
     creerClient: options.creerClient ?? creerClientMcp,
     ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
@@ -469,10 +502,63 @@ function assemblerService(
   const vus = new Map<string, string>();
   const outils: OutilMcpExpose[] = [];
   const etat: EtatServeurMcp[] = [];
+  const agentsDedies: AgentMcpDedie[] = [];
+  /** Noms d'outils UNIQUE des agents dédiés (collision = serveur écarté et dit). */
+  const agentsVus = new Map<string, string>();
 
   for (const resultat of resultats) {
     if (resultat.client !== undefined && !clients.has(resultat.etat.nom)) {
       clients.set(resultat.etat.nom, resultat.client);
+    }
+    // ⚠️ CASE « VIA UN AGENT DÉDIÉ » (`agentDedie`) : le serveur n'expose PAS ses
+    // N outils au bot. Seul l'outil unique `agent_mcp_<serveur>` l'est, et les N
+    // outils deviennent l'allowlist du SOUS-AGENT (port restreint à ce serveur).
+    if (resultat.etat.agentDedie) {
+      if (resultat.outils.length > 0) {
+        const nomAgent = nomAgentMcp(resultat.etat.nom);
+        const dejaPris = agentsVus.get(nomAgent);
+        if (dejaPris === undefined) {
+          agentsVus.set(nomAgent, resultat.etat.nom);
+          const nomsOutils = resultat.outils.map((outil) => outil.nom);
+          agentsDedies.push({
+            nom: nomAgent,
+            serveur: resultat.etat.nom,
+            description: descriptionAgentMcp(resultat.etat.nom, resultat.outils),
+            consigne: consigneAgentMcp(resultat.etat.nom, resultat.outils),
+            outils: nomsOutils,
+            port: portServeurRestreint({
+              botId,
+              serveur: resultat.etat.nom,
+              client: resultat.client,
+              outils: resultat.outils,
+              logger,
+            }),
+          });
+          logger?.info?.("mcp.agent.dedie", {
+            bot: botId,
+            serveur: resultat.etat.nom,
+            outil: nomAgent,
+            outils: nomsOutils.length,
+          });
+        } else {
+          // ⚠️ Deux serveurs dont le slug coïncide : le premier déclaré gagne, le
+          // second n'obtient PAS d'outil unique sous un nom trafiqué.
+          logger?.warn?.("mcp.agent.collision", {
+            bot: botId,
+            nom: nomAgent,
+            premier: dejaPris,
+            ecarte: resultat.etat.nom,
+          });
+        }
+      }
+      // ⚠️ Les N outils du serveur ne sont PAS exposés au bot : son état les
+      // porte quand même (l'interface montre ce que le serveur annonce), et
+      // `agentDedie` dit pourquoi ils ne sont pas dans l'allowlist.
+      etat.push({
+        ...resultat.etat,
+        outils: resultat.outils.map((outil) => outil.nom),
+      });
+      continue;
     }
     const retenus: string[] = [];
     for (const outil of resultat.outils) {
@@ -498,68 +584,129 @@ function assemblerService(
   return {
     outils,
     etat,
+    agentsDedies,
     async appeler(serveur, outil, args) {
       const nomServeur = String(serveur ?? "").trim();
-      const client = clients.get(nomServeur);
-      if (client === undefined) {
-        // ⚠️ L'échec d'un appel est JOURNALISÉ comme les autres (même nom
-        // d'événement, `ok: false` + code) : sans cela, un outil appelé sur un
-        // serveur disparu ne laisserait AUCUNE trace exploitable.
+      return appelerSurServeur({
+        botId,
+        nomServeur,
+        client: clients.get(nomServeur),
+        ...(logger !== undefined ? { logger } : {}),
+      })(outil, args);
+    },
+  };
+}
+
+/**
+ * Appel d'un outil sur UN serveur, avec le journal `mcp.outil.appel` (lot 4).
+ *
+ * ⚠️ UNE SEULE IMPLÉMENTATION pour le port du bot ET pour le port restreint d'un
+ * agent dédié : l'événement `mcp.outil.appel` (serveur, outil, durée, verdict —
+ * JAMAIS le jeton ni les arguments) est donc émis de la même façon des deux côtés.
+ */
+function appelerSurServeur(params: {
+  readonly botId: string;
+  readonly nomServeur: string;
+  readonly client: ClientMcp | undefined;
+  readonly logger?: JournalMcp;
+}): (outil: string, args?: Record<string, unknown>) => Promise<McpResultatAppel> {
+  const { botId, nomServeur, client, logger } = params;
+  return async (outil, args) => {
+    if (client === undefined) {
+      // ⚠️ L'échec d'un appel est JOURNALISÉ comme les autres (même nom
+      // d'événement, `ok: false` + code) : sans cela, un outil appelé sur un
+      // serveur disparu ne laisserait AUCUNE trace exploitable.
+      logger?.warn?.("mcp.outil.appel", {
+        bot: botId,
+        serveur: nomServeur,
+        outil,
+        duree_ms: 0,
+        ok: false,
+        code: "not_configured",
+      });
+      throw new McpError(
+        "not_configured",
+        `Le serveur MCP « ${nomServeur} » n'est pas disponible : il n'a pas été découvert ` +
+          "au démarrage (jeton absent, serveur injoignable, ou erreur de transport). " +
+          "Corrigez-le puis redémarrez : la liste des outils est figée au démarrage.",
+      );
+    }
+    // ⚠️ ÉVÉNEMENT DE JOURNAL `mcp.outil.appel` (lot 4) : il porte le serveur,
+    // l'outil, la DURÉE et le verdict (`ok`) — JAMAIS le jeton, JAMAIS les
+    // arguments (une valeur d'argument peut être un secret d'utilisateur).
+    const debut = Date.now();
+    try {
+      const resultat = await client.appelerOutil(outil, args);
+      const duree = Date.now() - debut;
+      // ⚠️ `isError: true` est un ÉCHEC dit par le serveur : il ne doit pas
+      // être journalisé comme un succès.
+      if (resultat.isError === true) {
         logger?.warn?.("mcp.outil.appel", {
           bot: botId,
           serveur: nomServeur,
           outil,
-          duree_ms: 0,
+          duree_ms: duree,
           ok: false,
-          code: "not_configured",
+          is_error: true,
         });
+      } else {
+        logger?.info?.("mcp.outil.appel", {
+          bot: botId,
+          serveur: nomServeur,
+          outil,
+          duree_ms: duree,
+          ok: true,
+        });
+      }
+      return resultat;
+    } catch (error) {
+      logger?.warn?.("mcp.outil.appel", {
+        bot: botId,
+        serveur: nomServeur,
+        outil,
+        duree_ms: Date.now() - debut,
+        ok: false,
+        ...(isMcpError(error) ? { code: error.code } : {}),
+        error: messageDe(error),
+      });
+      throw error;
+    }
+  };
+}
+
+/**
+ * PORT RESTREINT d'un serveur pour son agent dédié : `outils` = les N outils de
+ * CE serveur, et `appeler` refuse tout autre nom de serveur.
+ *
+ * ⚠️ C'est la garantie structurelle du sous-agent : même si un modèle inventait
+ * un autre nom de serveur, le port ne connaît que celui-ci (les clients des
+ * autres serveurs ne lui sont pas passés).
+ */
+function portServeurRestreint(params: {
+  readonly botId: string;
+  readonly serveur: string;
+  readonly client: ClientMcp | undefined;
+  readonly outils: readonly OutilMcpExpose[];
+  readonly logger?: JournalMcp;
+}): PortOutilsMcp {
+  const { botId, serveur, client, logger } = params;
+  return {
+    outils: params.outils,
+    async appeler(nomDemande, outil, args) {
+      const nom = String(nomDemande ?? "").trim();
+      if (nom !== serveur) {
         throw new McpError(
           "not_configured",
-          `Le serveur MCP « ${serveur} » n'est pas disponible : il n'a pas été découvert ` +
-            "au démarrage (jeton absent, serveur injoignable, ou erreur de transport). " +
-            "Corrigez-le puis redémarrez : la liste des outils est figée au démarrage.",
+          `L'agent dédié au serveur MCP « ${serveur} » ne peut pas appeler le serveur ` +
+            `« ${nom} ».`,
         );
       }
-      // ⚠️ ÉVÉNEMENT DE JOURNAL `mcp.outil.appel` (lot 4) : il porte le serveur,
-      // l'outil, la DURÉE et le verdict (`ok`) — JAMAIS le jeton, JAMAIS les
-      // arguments (une valeur d'argument peut être un secret d'utilisateur).
-      const debut = Date.now();
-      try {
-        const resultat = await client.appelerOutil(outil, args);
-        const duree = Date.now() - debut;
-        // ⚠️ `isError: true` est un ÉCHEC dit par le serveur : il ne doit pas
-        // être journalisé comme un succès.
-        if (resultat.isError === true) {
-          logger?.warn?.("mcp.outil.appel", {
-            bot: botId,
-            serveur: nomServeur,
-            outil,
-            duree_ms: duree,
-            ok: false,
-            is_error: true,
-          });
-        } else {
-          logger?.info?.("mcp.outil.appel", {
-            bot: botId,
-            serveur: nomServeur,
-            outil,
-            duree_ms: duree,
-            ok: true,
-          });
-        }
-        return resultat;
-      } catch (error) {
-        logger?.warn?.("mcp.outil.appel", {
-          bot: botId,
-          serveur: nomServeur,
-          outil,
-          duree_ms: Date.now() - debut,
-          ok: false,
-          ...(isMcpError(error) ? { code: error.code } : {}),
-          error: messageDe(error),
-        });
-        throw error;
-      }
+      return appelerSurServeur({
+        botId,
+        nomServeur: serveur,
+        client,
+        ...(logger !== undefined ? { logger } : {}),
+      })(outil, args);
     },
   };
 }

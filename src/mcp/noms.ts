@@ -25,6 +25,17 @@
 export const PREFIXE_NOM_OUTIL_MCP = "mcp_";
 
 /**
+ * Préfixe de l'outil UNIQUE d'un serveur en « agent dédié » (miroir de
+ * `PREFIXE_AGENT_MCP`, `src/llm/tool-policy.ts`).
+ *
+ * ⚠️ Il ne commence pas par `mcp_` À DESSEIN : un « agent dédié » n'est PAS un
+ * outil du serveur, c'est l'outil qui fait EXÉCUTER le serveur par un sous-agent.
+ * Deux familles, deux préfixes — le nom dit lequel des deux chemins a été retenu
+ * par la case `agentDedie` du serveur.
+ */
+export const PREFIXE_AGENT_MCP = "agent_mcp_";
+
+/**
  * SLUG d'un fragment de nom d'outil : `[a-z0-9_]+`.
  *
  * Minuscules, accents retirés, tout ce qui n'est ni lettre, ni chiffre, ni `_`
@@ -59,4 +70,15 @@ export function slugOutilMcp(valeur: string): string {
  */
 export function nomOutilMcp(serveur: string, outil: string): string {
   return `${PREFIXE_NOM_OUTIL_MCP}${slugOutilMcp(serveur)}_${slugOutilMcp(outil)}`;
+}
+
+/**
+ * Nom exposé au modèle de l'outil UNIQUE d'un serveur en « agent dédié » :
+ * `agent_mcp_<serveur>` (case `agentDedie` cochée pour ce serveur).
+ *
+ * ⚠️ Le même slug de serveur que `nomOutilMcp` : deux serveurs `a-b` et `a_b`
+ * donneraient le même nom, cas impossible depuis le schéma `[a-z0-9-]`.
+ */
+export function nomAgentMcp(serveur: string): string {
+  return `${PREFIXE_AGENT_MCP}${slugOutilMcp(serveur)}`;
 }
