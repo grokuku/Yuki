@@ -972,17 +972,26 @@ a.pill:hover {
 }
 
 /* ─── Ligne de conversation de la BARRE LATÉRALE (liste COMPACTE) ──────────
- * Pas de pastille d'initiales : le TITRE (tronqué) et la DATE courte tiennent
- * sur UNE ligne, la date en gris à droite. La conversation ACTIVE se repère à
- * une BARRE VERTICALE d'accent (2 px) à gauche + un fond légèrement teinté —
- * pas à un cadre complet. La bordure gauche de 2 px existe sur TOUTES les
- * lignes (transparente sinon) : les titres restent alignés. */
+ * Pas de pastille d'initiales VISIBLE en déplié : le TITRE (tronqué) et la
+ * DATE courte tiennent sur UNE ligne, la date en gris à droite. La conversation
+ * ACTIVE se repère à une BARRE VERTICALE d'accent (2 px) à gauche + un fond
+ * légèrement teinté — pas à un cadre complet. La bordure gauche de 2 px existe
+ * sur TOUTES les lignes (transparente sinon) : les titres restent alignés.
+ *
+ * `--conv-row-h` = la SEULE hauteur de ligne, partagée par la ligne dépliée et
+ * par la tuile du rail replié : replier ne change pas le rythme vertical. La
+ * hauteur est FIXE (pas `min-height`) : sinon le contenu (13,5 px × 1,5 =
+ * 20,25 px + 14 px de padding + 2 px de bordure = 35,9 px) dépasserait la
+ * valeur partagée et les deux états n'auraient plus le même pas. Sans padding
+ * vertical, la rangée est centrée par `align-items: center`. */
 .conv {
+  --conv-row-h: 34px;
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  height: var(--conv-row-h);
+  padding: 0 10px;
   border: 1px solid transparent;
   border-left: 2px solid transparent;
   border-radius: 8px;
@@ -1004,8 +1013,10 @@ a.pill:hover {
   outline-offset: 1px;
 }
 
-/* Pastille d'initiales : plus rendue dans la LISTE (`.conv`), elle reste la
- * marque du MENU TÉLÉPHONE (`.mnav-conv`, aperçu + heure). */
+/* Pastille d'initiales : dans la LISTE (`.conv`), elle est l'ICÔNE de la TUILE
+ * du rail replié et n'est donc pas peinte en déplié (règle `.conv > .conv__av`
+ * ci-dessous) ; elle reste la marque permanente du MENU TÉLÉPHONE
+ * (`.mnav-conv`, aperçu + heure). */
 .conv__av {
   flex: 0 0 auto;
   position: relative;
@@ -1020,6 +1031,12 @@ a.pill:hover {
   letter-spacing: 0.02em;
   color: var(--accent-text);
   background: var(--accent);
+}
+
+/* Liste COMPACTE dépliée : titre + date seuls (aucune pastille). Elle reste
+ * dans le DOM pour servir d'icône au rail replié. */
+.conv > .conv__av {
+  display: none;
 }
 
 .conv__main {
@@ -1096,16 +1113,42 @@ a.pill:hover {
   display: none;
 }
 
-/* Rail REPLIÉ (56 px) : la ligne compacte n'a plus de pastille d'initiales et
- * `.conv__main` y est masqué (opacité 0). La ligne devient donc une TUILE de
- * la largeur du rail, où restent lisibles la barre d'état ACTIF et les deux
- * indicateurs (« en cours » / « non lu »). */
+/* Rail REPLIÉ (56 px) : la ligne devient une TUILE de la largeur du rail, à la
+ * MÊME HAUTEUR que la ligne dépliée (`--conv-row-h`), où sont lisibles
+ * l'icône d'initiales, la barre d'état ACTIF et les deux indicateurs
+ * (« en cours » / « non lu »). */
 .sidebar:not([data-expanded="true"]) .conv {
   width: 40px;
-  height: 26px;
+  height: var(--conv-row-h);
   padding: 0;
-  gap: 4px;
+  gap: 0;
   justify-content: center;
+}
+
+/* L'ICÔNE de la tuile : la pastille d'initiales, 26×26 centrée. */
+.sidebar:not([data-expanded="true"]) .conv > .conv__av {
+  display: flex;
+  width: 26px;
+  height: 26px;
+}
+
+/* Le texte (titre + date) ne participe pas à la mise en page de la tuile. */
+.sidebar:not([data-expanded="true"]) .conv__main {
+  display: none;
+}
+
+/* Les deux indicateurs se posent EN SURIMPRESSION sur la tuile (coins de la
+ * pastille) : en flux flex ils déborderaient des 40 px. */
+.sidebar:not([data-expanded="true"]) .conv > .conv__busy {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+}
+
+.sidebar:not([data-expanded="true"]) .conv > .conv__unread {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 /* La tuile du rail reste VISIBLE (et survolable) quand elle n'est pas active :

@@ -207,7 +207,7 @@ describe("garde-fous statiques de sessions-panel.js (CSP, choix utilisateur)", (
   });
 });
 
-describe("liste COMPACTE de la barre latérale (sans avatar, une seule ligne)", () => {
+describe("liste COMPACTE de la barre latérale (déplié : sans avatar, une seule ligne)", () => {
   const source = readFileSync(
     join(process.cwd(), "public", "ui", "sessions-panel.js"),
     "utf8",
@@ -223,15 +223,69 @@ describe("liste COMPACTE de la barre latérale (sans avatar, une seule ligne)", 
     return css.slice(index, css.indexOf("}", index) + 1);
   };
 
-  it("la pastille d'initiales n'est construite QUE pour le menu téléphone", () => {
-    // Le nom `conv__av` n'apparaît qu'à l'intérieur de la branche `menuVariant`.
+  it("la pastille d'initiales est construite UNE fois et servie aux DEUX variantes", () => {
+    // Le nœud n'est plus construit dans la seule branche du menu téléphone :
+    // il est créé AVANT la branche et appendé dans les deux.
+    expect(source.split('class: "conv__av"').length - 1).toBe(1);
+    const creation = source.slice(
+      source.indexOf('class: "conv__av"'),
+      source.indexOf("if (menuVariant) {", source.indexOf('class: "conv__av"')),
+    );
+    expect(creation).toContain("initialsFor(conversationTitle(info))");
+    // Branche RAIL : l'avatar est un enfant direct de la ligne (icône de la
+    // tuile repliée) ; branche MENU : il porte les deux indicateurs.
     const branch = source.slice(
       source.indexOf("if (menuVariant) {"),
-      source.indexOf("} else {", source.indexOf("if (menuVariant) {")),
+      source.indexOf("const main = el(", source.indexOf("if (menuVariant) {")),
     );
-    expect(branch).toContain('class: "conv__av"');
-    // …et nulle part ailleurs dans le module.
-    expect(source.split('class: "conv__av"').length - 1).toBe(1);
+    expect(branch).toContain("avatar.append(busyDot, unreadBadge)");
+    expect(branch).toMatch(/\}\s*else\s*\{\s*item\.appendChild\(avatar\);/);
+  });
+
+  it("en DÉPLIÉ la pastille n'est pas peinte (liste compacte intacte)", () => {
+    expect(rule(".conv > .conv__av {")).toContain("display: none");
+  });
+
+  it("en REPLIÉ la pastille est l'icône 26×26 de la tuile, même hauteur que la ligne", () => {
+    const tile = rule('.sidebar:not([data-expanded="true"]) .conv {');
+    const avatar = rule('.sidebar:not([data-expanded="true"]) .conv > .conv__av {');
+    expect(avatar).toContain("display: flex");
+    expect(avatar).toContain("width: 26px");
+    expect(avatar).toContain("height: 26px");
+    // La pastille garde ses coins arrondis de 8 px, l'icône est centrée.
+    expect(rule(".conv__av {")).toContain("border-radius: 8px");
+    expect(tile).toContain("justify-content: center");
+    // Le texte ne participe pas à la mise en page de la tuile.
+    expect(rule('.sidebar:not([data-expanded="true"]) .conv__main {')).toContain("display: none");
+  });
+
+  it("la hauteur de ligne est UNE SEULE valeur (34 px) partagée par les deux états", () => {
+    const row = rule(".conv {");
+    expect(row).toContain("--conv-row-h: 34px");
+    // Hauteur FIXE (un `min-height` laisserait la rangée dépliée à 35,9 px,
+    // donc deux pas différents entre replié et déplié).
+    expect(row).toContain("height: var(--conv-row-h)");
+    expect(row).not.toContain("min-height");
+    const tile = rule('.sidebar:not([data-expanded="true"]) .conv {');
+    expect(tile).toContain("height: var(--conv-row-h)");
+    // Aucune hauteur en dur dans la tuile (c'était 26 px avant).
+    expect(tile).not.toMatch(/height:\s*\d+px/);
+  });
+
+  it("en REPLIÉ l'active garde la barre d'accent (la tuile ne la réécrit pas)", () => {
+    const tile = rule('.sidebar:not([data-expanded="true"]) .conv {');
+    expect(tile).not.toContain("border");
+    expect(rule(".conv--active {")).toContain("border-left-color: var(--accent)");
+    // Les indicateurs sont posés sur la tuile (pas de débordement des 40 px).
+    expect(rule('.sidebar:not([data-expanded="true"]) .conv > .conv__busy {')).toContain(
+      "position: absolute",
+    );
+    expect(rule('.sidebar:not([data-expanded="true"]) .conv > .conv__unread {')).toContain(
+      "position: absolute",
+    );
+    // …et restent révélés par les mêmes classes d'état qu'en déplié.
+    expect(rule(".conv--busy > .conv__busy {")).toContain("display: block");
+    expect(rule(".conv--unread > .conv__unread {")).toContain("display: inline-flex");
   });
 
   it("titre et date tiennent sur UNE rangée (structure DOM + CSS flex)", () => {

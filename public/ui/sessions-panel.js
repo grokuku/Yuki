@@ -965,9 +965,10 @@ export function initSessionsPanel(deps) {
    *
    * @param {object} info session (`WireSession`).
    * @param {"rail"|"menu"} variant `rail` = barre latérale (ligne COMPACTE :
-   *   ni pastille d'initiales, ni compteur de messages — titre tronqué + date
-   *   courte sur UNE ligne) ; `menu` = menu téléphone (pastille + titre, aperçu,
-   *   compteur, jour/heure).
+   *   ni pastille d'initiales VISIBLE en déplié, ni compteur de messages —
+   *   titre tronqué + date courte sur UNE ligne ; la pastille ne sert qu'à la
+   *   tuile du rail REPLIÉ, où le CSS la révèle) ; `menu` = menu téléphone
+   *   (pastille + titre, aperçu, compteur, jour/heure).
    */
   function renderItem(info, variant = "rail") {
     const active = info.id === activeId;
@@ -1001,19 +1002,23 @@ export function initSessionsPanel(deps) {
       class: "conv__unread",
       "aria-hidden": "true",
     });
-    // ⚠️ La LISTE de la barre latérale est COMPACTE : plus de pastille
-    // d'initiales. Les deux indicateurs y sont donc des ÉLÉMENTS DE LA LIGNE
-    // (flux flex : le point avant le titre, la pastille après la date). Dans le
-    // menu téléphone, la pastille d'initiales demeure et les porte.
+    // ⚠️ La LISTE de la barre latérale est COMPACTE : la pastille d'initiales
+    // n'y est PAS peinte en déplié (`.conv > .conv__av { display: none }`),
+    // elle est l'ICÔNE de la tuile du rail replié. Les deux indicateurs y sont
+    // donc des ÉLÉMENTS DE LA LIGNE (flux flex : le point avant le titre, la
+    // pastille après la date) — et, en replié, posés en surimpression sur la
+    // tuile par le CSS (`.conv` reste leur parent direct). Dans le menu
+    // téléphone, la pastille d'initiales demeure et les porte.
+    const avatar = el(
+      "span",
+      { class: "conv__av", "aria-hidden": "true" },
+      initialsFor(conversationTitle(info)),
+    );
     if (menuVariant) {
-      const avatar = el(
-        "span",
-        { class: "conv__av", "aria-hidden": "true" },
-        initialsFor(conversationTitle(info)),
-      );
       avatar.append(busyDot, unreadBadge);
       item.appendChild(avatar);
     } else {
+      item.appendChild(avatar);
       item.appendChild(busyDot);
     }
     const main = el("span", { class: "conv__main" });
