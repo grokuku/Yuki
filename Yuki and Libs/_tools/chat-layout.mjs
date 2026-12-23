@@ -133,12 +133,14 @@ if (witness.length !== WITNESS_LEN) throw new Error("témoin typographique : lon
  * 4. Données réalistes (conversations + fil)
  * ═════════════════════════════════════════════════════════════════════════ */
 
+/* Ligne compacte (validée 2026-12-23) : ni initiales, ni compteur de messages —
+ * le titre et la DATE courte suffisent. */
 const CONVERSATIONS = [
-  { id: "c1", initials: "EL", title: "Espace de lecture 16/9", date: "8 oct.", count: 24 },
-  { id: "c2", initials: "TH", title: "Générer les thèmes V2", date: "7 oct.", count: 41 },
-  { id: "c3", initials: "VO", title: "Latence de la voix TTS", date: "6 oct.", count: 12 },
-  { id: "c4", initials: "MU", title: "Badge « muet » des blocs", date: "4 oct.", count: 9 },
-  { id: "c5", initials: "NO", title: "Notes de la réunion produit", date: "1er oct.", count: 33 },
+  { id: "c1", title: "Espace de lecture 16/9", date: "8 oct." },
+  { id: "c2", title: "Générer les thèmes V2", date: "7 oct." },
+  { id: "c3", title: "Latence de la voix TTS", date: "6 oct." },
+  { id: "c4", title: "Badge « muet » des blocs", date: "4 oct." },
+  { id: "c5", title: "Notes de la réunion produit", date: "1er oct." },
 ];
 
 const ICON = {
@@ -167,10 +169,9 @@ const ICON = {
 function convItem(c, activeId) {
   const active = c.id === activeId;
   return `              <div class="conv${active ? " conv--active" : ""}" data-conv="${c.id}">
-                <span class="conv__av">${c.initials}</span>
                 <span class="conv__main">
                   <span class="conv__title">${c.title}</span>
-                  <span class="conv__meta">${c.date} · ${c.count} messages</span>
+                  <span class="conv__date">${c.date}</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer">${ICON.dots}</button>
               </div>`;
@@ -344,7 +345,7 @@ const FIG_B = figure({
   list: [
     ["barre latérale", "dépliée par le bouton · 280 px"],
     ["état du bouton", "<b>déplié (reste dépliée)</b>"],
-    ["items de conversation", "avatar + titre + méta (« date · N messages »), comme dans l'appli"],
+    ["items de conversation", "ligne COMPACTE (sans avatar) : titre tronqué + date courte sur une ligne ; l'active porte une <b>barre orange</b> à gauche"],
     ["caractères par ligne", "≈ <b data-live=\"cpl\">—</b> (largeur de texte <b data-live=\"px\">—</b>)"],
     ["actions", "clic droit ou « ⋯ » → menu renommer / supprimer"],
   ],
@@ -600,28 +601,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; co
 
 .sb__list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow: hidden; }
 
+/* Liste COMPACTE (validée 2026-12-23) : pas de pastille d'initiales ; titre
+   tronqué + date courte sur UNE ligne ; l'état actif est une BARRE verticale
+   d'accent (2 px) à gauche + un fond teinté, au lieu d'un cadre complet. */
 .conv {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px;
-  border: 1px solid transparent; border-radius: 10px; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent; border-left: 2px solid transparent;
+  border-radius: 8px; cursor: pointer;
 }
 .conv:hover { background: var(--panel-hover); }
 .conv--active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel-2));
+  border-left-color: var(--accent);
+  border-radius: 0 8px 8px 0;
 }
-.conv__av {
-  flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 8px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
-  color: var(--accent-text); background: var(--accent);
-}
-.conv__main { flex: 1 1 auto; min-width: 0; opacity: 0; transition: opacity 0.18s ease 0.06s; }
+.conv__main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; opacity: 0; transition: opacity 0.18s ease 0.06s; }
 .app.is-open .sb .conv__main { opacity: 1; }
-.conv__title { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv__title { flex: 1 1 auto; min-width: 0; display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conv--active .conv__title { font-weight: 600; }
-.conv__meta { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv__date { flex: 0 0 auto; display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* Rail replié : la ligne devient une tuile (l'état actif reste lisible). */
+.app:not(.is-open) .conv { width: 40px; height: 26px; padding: 0; gap: 4px; }
 .conv__dots {
   flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;

@@ -240,7 +240,7 @@ const chatState = () =>
       toggleExpanded: document.querySelector('.sidebar__toggle')?.getAttribute('aria-expanded') ?? null,
       convs: [...document.querySelectorAll('.conv')].map((c) => ({
         title: c.querySelector('.conv__title')?.textContent ?? '',
-        meta: c.querySelector('.conv__meta')?.textContent ?? '',
+        meta: c.querySelector('.conv__date')?.textContent ?? '',
         active: c.classList.contains('conv--active'),
       })),
       menuOpen: (() => { const m = document.querySelector('.ctx-menu'); return m ? !m.hidden : false; })(),
@@ -257,7 +257,7 @@ check("la liste s'affiche (2 conversations)", await waitFor(`document.querySelec
 const initial = await chatState();
 check("barre latérale REPLIÉE par défaut (56 px)", initial.railWidth === 56, `${initial.railWidth} px`);
 check("une conversation est active", initial.convs.some((c) => c.active));
-check("titre + compteur jamais vides", initial.convs.every((c) => c.title.length > 0 && /message/.test(c.meta)));
+check("titre + date courte jamais vides (liste compacte, sans compteur)", initial.convs.every((c) => c.title.length > 0 && c.meta.length > 0 && !/message/.test(c.meta)));
 const activeTitle = initial.convs.find((c) => c.active)?.title ?? "";
 await shot("chat-sessions-rail");
 

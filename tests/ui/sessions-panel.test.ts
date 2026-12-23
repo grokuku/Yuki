@@ -207,6 +207,91 @@ describe("garde-fous statiques de sessions-panel.js (CSP, choix utilisateur)", (
   });
 });
 
+describe("liste COMPACTE de la barre latérale (sans avatar, une seule ligne)", () => {
+  const source = readFileSync(
+    join(process.cwd(), "public", "ui", "sessions-panel.js"),
+    "utf8",
+  );
+  const css = readFileSync(
+    join(process.cwd(), "public", "ui", "styles.css"),
+    "utf8",
+  );
+  /** Bloc CSS de la règle `selector { … }` (première occurrence). */
+  const rule = (selector: string): string => {
+    const index = css.indexOf(selector);
+    expect(index).toBeGreaterThan(-1);
+    return css.slice(index, css.indexOf("}", index) + 1);
+  };
+
+  it("la pastille d'initiales n'est construite QUE pour le menu téléphone", () => {
+    // Le nom `conv__av` n'apparaît qu'à l'intérieur de la branche `menuVariant`.
+    const branch = source.slice(
+      source.indexOf("if (menuVariant) {"),
+      source.indexOf("} else {", source.indexOf("if (menuVariant) {")),
+    );
+    expect(branch).toContain('class: "conv__av"');
+    // …et nulle part ailleurs dans le module.
+    expect(source.split('class: "conv__av"').length - 1).toBe(1);
+  });
+
+  it("titre et date tiennent sur UNE rangée (structure DOM + CSS flex)", () => {
+    // Le titre puis la date sont les DEUX enfants du même `.conv__main`.
+    const mainBlock = source.slice(
+      source.indexOf('const main = el("span", { class: "conv__main" })'),
+      source.indexOf("item.appendChild(main);"),
+    );
+    expect(mainBlock).toContain(
+      'main.append(el("span", { class: "conv__title" }, titleText))',
+    );
+    expect(mainBlock).toContain(
+      'main.append(el("span", { class: "conv__date" }, date))',
+    );
+    // La rangée est portée par le CSS de la LISTE (`.conv`), pas par le menu.
+    expect(rule(".conv .conv__main")).toContain("display: flex");
+    expect(rule(".conv .conv__main")).toContain("gap: 8px");
+    // Le titre se tronque AVANT la date : la date ne rétrécit pas.
+    expect(rule(".conv .conv__title")).toContain("min-width: 0");
+    expect(rule(".conv__date")).toContain("flex: 0 0 auto");
+    expect(rule(".conv__date")).toContain("var(--muted)");
+  });
+
+  it("le compteur de messages n'est plus rendu dans la ligne de la liste", () => {
+    expect(source).not.toMatch(/formatDate\(info\.updatedAt\),\s*formatMessageCount/);
+    // La branche COMPACTE (celle de la liste) ne rend QUE la date.
+    const compact = source.slice(
+      source.indexOf("} else {", source.indexOf('class: "conv__meta"')),
+      source.indexOf("item.appendChild(main);"),
+    );
+    expect(compact).toContain("formatDate(info.updatedAt)");
+    expect(compact).not.toContain("formatMessageCount");
+    // Il reste rendu dans le MENU TÉLÉPHONE (`conv__meta`).
+    expect(source).toContain('class: "conv__meta"');
+    expect(formatMessageCount(3)).toBe("3 messages");
+  });
+
+  it("la conversation ACTIVE porte une BARRE verticale d'accent à gauche", () => {
+    // Toutes les lignes réservent la bordure gauche (alignement des titres).
+    expect(rule(".conv {")).toContain("border-left: 2px solid transparent");
+    // L'état actif colore CETTE barre (pas de cadre complet) et teinte le fond.
+    const active = rule(".conv--active {");
+    expect(active).toContain("border-left-color: var(--accent)");
+    expect(active).toContain("color-mix(in srgb, var(--accent)");
+    expect(active).not.toContain("border-color:");
+    expect(source).toContain("conv--active");
+  });
+
+  it("les actions restent accessibles (menu contextuel + appui long)", () => {
+    expect(source).toContain("openMenu(info.id, item");
+    expect(source).toContain("attachLongPress(item");
+  });
+
+  it("le menu téléphone garde pastille, aperçu et compteur", () => {
+    expect(source).toContain("mnav-conv");
+    expect(source).toContain("excerptFor");
+    expect(source).toContain("formatMessageCount(info.messageCount)");
+  });
+});
+
 describe("index.html — barre latérale et état vide présents, sans style inline", () => {
   const html = readFileSync(join(process.cwd(), "public", "ui", "index.html"), "utf8");
 

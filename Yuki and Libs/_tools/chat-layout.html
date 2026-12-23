@@ -219,28 +219,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; co
 
 .sb__list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow: hidden; }
 
+/* Liste COMPACTE (validée 2026-12-23) : pas de pastille d'initiales ; titre
+   tronqué + date courte sur UNE ligne ; l'état actif est une BARRE verticale
+   d'accent (2 px) à gauche + un fond teinté, au lieu d'un cadre complet. */
 .conv {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px;
-  border: 1px solid transparent; border-radius: 10px; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent; border-left: 2px solid transparent;
+  border-radius: 8px; cursor: pointer;
 }
 .conv:hover { background: var(--panel-hover); }
 .conv--active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel-2));
+  border-left-color: var(--accent);
+  border-radius: 0 8px 8px 0;
 }
-.conv__av {
-  flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 8px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
-  color: var(--accent-text); background: var(--accent);
-}
-.conv__main { flex: 1 1 auto; min-width: 0; opacity: 0; transition: opacity 0.18s ease 0.06s; }
+.conv__main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; opacity: 0; transition: opacity 0.18s ease 0.06s; }
 .app.is-open .sb .conv__main { opacity: 1; }
-.conv__title { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv__title { flex: 1 1 auto; min-width: 0; display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conv--active .conv__title { font-weight: 600; }
-.conv__meta { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv__date { flex: 0 0 auto; display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* Rail replié : la ligne devient une tuile (l'état actif reste lisible). */
+.app:not(.is-open) .conv { width: 40px; height: 26px; padding: 0; gap: 4px; }
 .conv__dots {
   flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
@@ -473,42 +473,37 @@ footer.note code { color: var(--text); font-family: ui-monospace, Menlo, Consola
               </button>
               <nav class="sb__list">
               <div class="conv conv--active" data-conv="c1">
-                <span class="conv__av">EL</span>
                 <span class="conv__main">
                   <span class="conv__title">Espace de lecture 16/9</span>
-                  <span class="conv__meta">8 oct. · 24 messages</span>
+                  <span class="conv__date">8 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c2">
-                <span class="conv__av">TH</span>
                 <span class="conv__main">
                   <span class="conv__title">Générer les thèmes V2</span>
-                  <span class="conv__meta">7 oct. · 41 messages</span>
+                  <span class="conv__date">7 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c3">
-                <span class="conv__av">VO</span>
                 <span class="conv__main">
                   <span class="conv__title">Latence de la voix TTS</span>
-                  <span class="conv__meta">6 oct. · 12 messages</span>
+                  <span class="conv__date">6 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c4">
-                <span class="conv__av">MU</span>
                 <span class="conv__main">
                   <span class="conv__title">Badge « muet » des blocs</span>
-                  <span class="conv__meta">4 oct. · 9 messages</span>
+                  <span class="conv__date">4 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c5">
-                <span class="conv__av">NO</span>
                 <span class="conv__main">
                   <span class="conv__title">Notes de la réunion produit</span>
-                  <span class="conv__meta">1er oct. · 33 messages</span>
+                  <span class="conv__date">1er oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
@@ -612,42 +607,37 @@ footer.note code { color: var(--text); font-family: ui-monospace, Menlo, Consola
               </button>
               <nav class="sb__list">
               <div class="conv conv--active" data-conv="c1">
-                <span class="conv__av">EL</span>
                 <span class="conv__main">
                   <span class="conv__title">Espace de lecture 16/9</span>
-                  <span class="conv__meta">8 oct. · 24 messages</span>
+                  <span class="conv__date">8 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c2">
-                <span class="conv__av">TH</span>
                 <span class="conv__main">
                   <span class="conv__title">Générer les thèmes V2</span>
-                  <span class="conv__meta">7 oct. · 41 messages</span>
+                  <span class="conv__date">7 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c3">
-                <span class="conv__av">VO</span>
                 <span class="conv__main">
                   <span class="conv__title">Latence de la voix TTS</span>
-                  <span class="conv__meta">6 oct. · 12 messages</span>
+                  <span class="conv__date">6 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c4">
-                <span class="conv__av">MU</span>
                 <span class="conv__main">
                   <span class="conv__title">Badge « muet » des blocs</span>
-                  <span class="conv__meta">4 oct. · 9 messages</span>
+                  <span class="conv__date">4 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c5">
-                <span class="conv__av">NO</span>
                 <span class="conv__main">
                   <span class="conv__title">Notes de la réunion produit</span>
-                  <span class="conv__meta">1er oct. · 33 messages</span>
+                  <span class="conv__date">1er oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
@@ -715,7 +705,7 @@ footer.note code { color: var(--text); font-family: ui-monospace, Menlo, Consola
           <ul class="measures">
             <li><b>barre latérale</b> dépliée par le bouton · 280 px</li>
             <li><b>état du bouton</b> <b>déplié (reste dépliée)</b></li>
-            <li><b>items de conversation</b> avatar + titre + méta (« date · N messages »), comme dans l'appli</li>
+            <li><b>items de conversation</b> ligne COMPACTE (sans avatar) : titre tronqué + date courte sur une ligne ; l'active porte une <b>barre orange</b> à gauche</li>
             <li><b>caractères par ligne</b> ≈ <b data-live="cpl">—</b> (largeur de texte <b data-live="px">—</b>)</li>
             <li><b>actions</b> clic droit ou « ⋯ » → menu renommer / supprimer</li>
           </ul>
@@ -749,42 +739,37 @@ footer.note code { color: var(--text); font-family: ui-monospace, Menlo, Consola
               </button>
               <nav class="sb__list">
               <div class="conv" data-conv="c1">
-                <span class="conv__av">EL</span>
                 <span class="conv__main">
                   <span class="conv__title">Espace de lecture 16/9</span>
-                  <span class="conv__meta">8 oct. · 24 messages</span>
+                  <span class="conv__date">8 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv conv--active" data-conv="c2">
-                <span class="conv__av">TH</span>
                 <span class="conv__main">
                   <span class="conv__title">Générer les thèmes V2</span>
-                  <span class="conv__meta">7 oct. · 41 messages</span>
+                  <span class="conv__date">7 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c3">
-                <span class="conv__av">VO</span>
                 <span class="conv__main">
                   <span class="conv__title">Latence de la voix TTS</span>
-                  <span class="conv__meta">6 oct. · 12 messages</span>
+                  <span class="conv__date">6 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c4">
-                <span class="conv__av">MU</span>
                 <span class="conv__main">
                   <span class="conv__title">Badge « muet » des blocs</span>
-                  <span class="conv__meta">4 oct. · 9 messages</span>
+                  <span class="conv__date">4 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c5">
-                <span class="conv__av">NO</span>
                 <span class="conv__main">
                   <span class="conv__title">Notes de la réunion produit</span>
-                  <span class="conv__meta">1er oct. · 33 messages</span>
+                  <span class="conv__date">1er oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
@@ -885,42 +870,37 @@ footer.note code { color: var(--text); font-family: ui-monospace, Menlo, Consola
               </button>
               <nav class="sb__list">
               <div class="conv" data-conv="c1">
-                <span class="conv__av">EL</span>
                 <span class="conv__main">
                   <span class="conv__title">Espace de lecture 16/9</span>
-                  <span class="conv__meta">8 oct. · 24 messages</span>
+                  <span class="conv__date">8 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c2">
-                <span class="conv__av">TH</span>
                 <span class="conv__main">
                   <span class="conv__title">Générer les thèmes V2</span>
-                  <span class="conv__meta">7 oct. · 41 messages</span>
+                  <span class="conv__date">7 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c3">
-                <span class="conv__av">VO</span>
                 <span class="conv__main">
                   <span class="conv__title">Latence de la voix TTS</span>
-                  <span class="conv__meta">6 oct. · 12 messages</span>
+                  <span class="conv__date">6 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c4">
-                <span class="conv__av">MU</span>
                 <span class="conv__main">
                   <span class="conv__title">Badge « muet » des blocs</span>
-                  <span class="conv__meta">4 oct. · 9 messages</span>
+                  <span class="conv__date">4 oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>
               <div class="conv" data-conv="c5">
-                <span class="conv__av">NO</span>
                 <span class="conv__main">
                   <span class="conv__title">Notes de la réunion produit</span>
-                  <span class="conv__meta">1er oct. · 33 messages</span>
+                  <span class="conv__date">1er oct.</span>
                 </span>
                 <button class="conv__dots" type="button" aria-haspopup="menu" title="Actions — renommer / supprimer"><svg class="ic ic--dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
               </div>

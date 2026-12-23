@@ -964,8 +964,10 @@ export function initSessionsPanel(deps) {
    * Ligne de conversation.
    *
    * @param {object} info session (`WireSession`).
-   * @param {"rail"|"menu"} variant `rail` = barre latérale (bureau, rendu
-   *   INCHANGÉ) ; `menu` = menu téléphone (même contenu + aperçu + jour/heure).
+   * @param {"rail"|"menu"} variant `rail` = barre latérale (ligne COMPACTE :
+   *   ni pastille d'initiales, ni compteur de messages — titre tronqué + date
+   *   courte sur UNE ligne) ; `menu` = menu téléphone (pastille + titre, aperçu,
+   *   compteur, jour/heure).
    */
   function renderItem(info, variant = "rail") {
     const active = info.id === activeId;
@@ -989,22 +991,31 @@ export function initSessionsPanel(deps) {
       mark.title = "Conversation épinglée";
       item.appendChild(mark);
     }
-    const avatar = el(
-      "span",
-      { class: "conv__av", "aria-hidden": "true" },
-      initialsFor(conversationTitle(info)),
-    );
     // Point « en cours » (E2) : visible quand un run d'arrière-plan travaille.
     // Toujours présent dans le DOM (visible via `.conv--busy`), donc le
     // rafraîchissement n'est qu'un basculement de classe.
-    avatar.appendChild(el("span", { class: "conv__busy" }));
+    const busyDot = el("span", { class: "conv__busy", "aria-hidden": "true" });
     // Pastille « NON LU » : compteur, forme et EMPLACEMENT différents du point
-    // « en cours » (voir styles.css) — visible aussi dans le rail replié, car
-    // ancrée sur la pastille d'initiales, elle-même toujours affichée.
-    avatar.appendChild(
-      el("span", { class: "conv__unread", "aria-hidden": "true" }),
-    );
-    item.appendChild(avatar);
+    // « en cours » (voir styles.css).
+    const unreadBadge = el("span", {
+      class: "conv__unread",
+      "aria-hidden": "true",
+    });
+    // ⚠️ La LISTE de la barre latérale est COMPACTE : plus de pastille
+    // d'initiales. Les deux indicateurs y sont donc des ÉLÉMENTS DE LA LIGNE
+    // (flux flex : le point avant le titre, la pastille après la date). Dans le
+    // menu téléphone, la pastille d'initiales demeure et les porte.
+    if (menuVariant) {
+      const avatar = el(
+        "span",
+        { class: "conv__av", "aria-hidden": "true" },
+        initialsFor(conversationTitle(info)),
+      );
+      avatar.append(busyDot, unreadBadge);
+      item.appendChild(avatar);
+    } else {
+      item.appendChild(busyDot);
+    }
     const main = el("span", { class: "conv__main" });
     const titleText = conversationTitle(info);
     main.append(el("span", { class: "conv__title" }, titleText));
@@ -1022,15 +1033,10 @@ export function initSessionsPanel(deps) {
         ),
       );
     } else {
-      main.append(
-        el(
-          "span",
-          { class: "conv__meta" },
-          [formatDate(info.updatedAt), formatMessageCount(info.messageCount)]
-            .filter(Boolean)
-            .join(" · "),
-        ),
-      );
+      // Liste COMPACTE : la date COURTE seule, à droite du titre (même ligne,
+      // via le CSS). Le compteur de messages n'est plus rendu dans la ligne.
+      const date = formatDate(info.updatedAt);
+      if (date) main.append(el("span", { class: "conv__date" }, date));
     }
     item.appendChild(main);
     if (menuVariant) {
@@ -1040,6 +1046,8 @@ export function initSessionsPanel(deps) {
       const time = formatHour(info.updatedAt);
       if (time) aside.append(el("span", { class: "mnav-conv__time" }, time));
       item.appendChild(aside);
+    } else {
+      item.appendChild(unreadBadge);
     }
 
     // APPUI LONG (tactile) : le clic droit n'existe pas au doigt. Armé AVANT

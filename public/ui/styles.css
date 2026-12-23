@@ -971,14 +971,21 @@ a.pill:hover {
   padding: 6px;
 }
 
+/* ─── Ligne de conversation de la BARRE LATÉRALE (liste COMPACTE) ──────────
+ * Pas de pastille d'initiales : le TITRE (tronqué) et la DATE courte tiennent
+ * sur UNE ligne, la date en gris à droite. La conversation ACTIVE se repère à
+ * une BARRE VERTICALE d'accent (2 px) à gauche + un fond légèrement teinté —
+ * pas à un cadre complet. La bordure gauche de 2 px existe sur TOUTES les
+ * lignes (transparente sinon) : les titres restent alignés. */
 .conv {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
+  gap: 8px;
+  padding: 7px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-left: 2px solid transparent;
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -987,8 +994,9 @@ a.pill:hover {
 }
 
 .conv--active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel-2));
+  border-left-color: var(--accent);
+  border-radius: 0 8px 8px 0;
 }
 
 .conv:focus-visible {
@@ -996,6 +1004,8 @@ a.pill:hover {
   outline-offset: 1px;
 }
 
+/* Pastille d'initiales : plus rendue dans la LISTE (`.conv`), elle reste la
+ * marque du MENU TÉLÉPHONE (`.mnav-conv`, aperçu + heure). */
 .conv__av {
   flex: 0 0 auto;
   position: relative;
@@ -1019,12 +1029,28 @@ a.pill:hover {
   transition: opacity 160ms ease;
 }
 
+/* Liste compacte : titre + date sur UNE MÊME RANGÉE (le menu téléphone, lui,
+ * empile titre / aperçu / compteur : ses règles `.mnav-conv*` sont intactes). */
+.conv .conv__main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .conv__title {
   display: block;
   font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Le titre prend la place restante et se tronque AVANT la date : la date
+ * n'est jamais coupée. */
+.conv .conv__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
 }
 
 .conv--active .conv__title {
@@ -1041,7 +1067,17 @@ a.pill:hover {
   text-overflow: ellipsis;
 }
 
-/* Conversation ÉPINGLÉE : indicateur discret (📌) + léger liseré d'accent. Le
+/* Date courte de la liste compacte (« 29 nov. »), en gris, à droite du titre. */
+.conv__date {
+  display: block;
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Conversation ÉPINGLÉE : indicateur discret (📌) + léger liseré d'accent (les
+ * trois côtés seulement : la GAUCHE est réservée à la barre d'état actif). Le
  * marqueur est masqué dans le rail (56 px) où il n'y a pas la place. */
 .conv__pin {
   flex: 0 0 auto;
@@ -1051,16 +1087,41 @@ a.pill:hover {
 }
 
 .conv--pinned {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-top-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-right-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-bottom-color: color-mix(in srgb, var(--accent) 30%, var(--border));
 }
 
 .sidebar:not([data-expanded="true"]) .conv__pin {
   display: none;
 }
 
+/* Rail REPLIÉ (56 px) : la ligne compacte n'a plus de pastille d'initiales et
+ * `.conv__main` y est masqué (opacité 0). La ligne devient donc une TUILE de
+ * la largeur du rail, où restent lisibles la barre d'état ACTIF et les deux
+ * indicateurs (« en cours » / « non lu »). */
+.sidebar:not([data-expanded="true"]) .conv {
+  width: 40px;
+  height: 26px;
+  padding: 0;
+  gap: 4px;
+  justify-content: center;
+}
+
+/* La tuile du rail reste VISIBLE (et survolable) quand elle n'est pas active :
+ * sinon le rail ne montrerait que la seule ligne active. */
+.sidebar:not([data-expanded="true"]) .conv:not(.conv--active) {
+  background: var(--panel-2);
+}
+
+.sidebar:not([data-expanded="true"]) .conv:not(.conv--active):hover {
+  background: var(--panel-hover);
+}
+
 /* E2 — conversation « EN COURS » (run d'arrière-plan visible sans la focaliser).
- * Un point animé posé sur la pastille : visible AUSSI dans le rail replié (où
- * la pastille reste affichée), masqué par défaut et révélé par `.conv--busy`. */
+ * Un point animé : ancré sur la pastille d'initiales dans le MENU TÉLÉPHONE,
+ * élément de la LIGNE dans la liste compacte (barre latérale). Masqué par
+ * défaut, révélé par `.conv--busy`. */
 .conv__busy {
   position: absolute;
   right: -2px;
@@ -1099,8 +1160,7 @@ a.pill:hover {
  * animation ; le point « en cours » est un rond ANIMÉ en BAS À DROITE, couleur
  * d'accent. Position + forme + couleur + animation les distinguent au premier
  * coup d'œil, y compris quand les DEUX sont vrais simultanément (un fil de fond
- * travaille ET un message est déjà arrivé). Ancré sur la pastille d'initiales
- * (toujours affichée), donc VISIBLE AUSSI dans le rail replié de 56 px. */
+ * travaille ET un message est déjà arrivé). */
 .conv__unread {
   position: absolute;
   top: -5px;
@@ -1129,6 +1189,35 @@ a.pill:hover {
 
 .conv--unread .conv__unread {
   opacity: 1;
+}
+
+/* LISTE COMPACTE (barre latérale) : plus de pastille d'initiales où ancrer les
+ * indicateurs — ils sont des ÉLÉMENTS DE LA LIGNE (flux flex) et n'occupent
+ * donc de place que lorsqu'ils sont VRAIS : point « en cours » avant le titre,
+ * pastille « non lu » après la date. */
+.conv > .conv__busy,
+.conv > .conv__unread {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+}
+
+.conv > .conv__busy {
+  display: none;
+}
+
+.conv--busy > .conv__busy {
+  display: block;
+}
+
+.conv > .conv__unread {
+  display: none;
+}
+
+.conv--unread > .conv__unread {
+  display: inline-flex;
 }
 
 /* ─── Encart agents (bas de la barre latérale) ──────────────────────────── */
