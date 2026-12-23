@@ -190,6 +190,7 @@ import type {
 import type { Transport } from "./gateway/ws/transport.js";
 import type { SubsystemsSnapshot } from "./gateway/routes/health.js";
 import type { VoiceApiDeps } from "./gateway/routes/voices.js";
+import type { MemoryBotAdmin } from "./gateway/routes/memory.js";
 import {
   DEFAULT_TTS_TEST_TEXT,
   TtsDiagnostics,
@@ -1597,6 +1598,14 @@ async function main(): Promise<void> {
    * adossés aux stores de chaque bot. `memoryService` reste celui de la PILE.
    */
   let servicesMemoire: ServicesMemoireBots<MemoryService> | undefined;
+  /**
+   * ⚠️ MÉMOIRE PAR BOT côté API (`/api/bots/<id>/memory…`) : rend le port
+   * d'administration DU BOT demandé, ou `undefined` s'il n'existe pas (404 nommé,
+   * jamais un repli sur la mémoire de la pile).
+   */
+  let portMemoireBot:
+    | ((botId: string) => MemoryBotAdmin | undefined)
+    | undefined;
 
   // --- Fichiers échangés (l'utilisateur → Yuki, Yuki → l'utilisateur) -------
   // ⚠️ Créé AVANT la porte GPU : le dépôt et le téléchargement restent
@@ -4370,6 +4379,41 @@ async function main(): Promise<void> {
       bots: bots.registre?.bots.length ?? 1,
     });
 
+    // ── MÉMOIRE PAR BOT côté API (`/api/bots/<id>/memory…`) ────────────────
+    // ⚠️ Le bot de la PILE rend les objets de `main()` (identité `===`) : la
+    // route `/api/bots/<pile>/memory` se comporte EXACTEMENT comme `/api/memory`.
+    // Un autre bot rend SES stores et SES versions de consolidation ; un
+    // identifiant inconnu rend `undefined` (404 nommé) — jamais la pile.
+    const consolidationsParBot = new Map<string, ConsolidationHebdo>();
+    portMemoireBot = (botId: string): MemoryBotAdmin | undefined => {
+      if (botId === botDuRun) {
+        if (!memoryService) return undefined;
+        return {
+          admin: memoryService,
+          ...(consolidationHebdo ? { consolidation: consolidationHebdo } : {}),
+          nom: nomDuBot(botId),
+        };
+      }
+      // ⚠️ Existence du bot : même autorité que les consignes durables
+      // (`outilsBotsParId`, résolu au démarrage depuis le registre).
+      if (outilsBotsParId?.get(botId) === undefined) return undefined;
+      const admin = servicesMemoire?.pour(botId);
+      if (!admin) return undefined;
+      let consolidation = consolidationsParBot.get(botId);
+      if (consolidation === undefined) {
+        const construit = passeDuBot(botId);
+        if (construit) {
+          consolidationsParBot.set(botId, construit);
+          consolidation = construit;
+        }
+      }
+      return {
+        admin,
+        ...(consolidation ? { consolidation } : {}),
+        nom: nomDuBot(botId),
+      };
+    };
+
     // Lot 13 : archive « vie antérieure » — dossier SÉPARÉ du store de mémoire,
     // jamais fusionné. On met en place la structure (notice + manifeste) si elle
     // manque, puis on la rend consultable à la demande (outil + signal).
@@ -5913,6 +5957,9 @@ async function main(): Promise<void> {
               admin: memoryService,
               logger,
               ...(consolidationHebdo ? { consolidation: consolidationHebdo } : {}),
+              // ⚠️ Mémoire PAR BOT (`/api/bots/<id>/memory…`) : un bot inconnu
+              // est un 404 nommé, jamais un repli sur la mémoire de la pile.
+              ...(portMemoireBot ? { pourBot: portMemoireBot } : {}),
             },
           }
         : {}),

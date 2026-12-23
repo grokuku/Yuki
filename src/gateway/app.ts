@@ -177,7 +177,10 @@ export interface AppContext {
    * (`<state>/bots/<id>/consignes.md`) : un identifiant inconnu est un 404.
    */
   consignes?: ConsignesApiDeps;
-  /** API d'administration de la mémoire. Absente ⇒ `/api/memory*` → 404. */
+  /**
+   * API d'administration de la mémoire (`/api/memory*` ET `/api/bots/<id>/memory*`).
+   * Absente ⇒ ces routes → 404.
+   */
   memory?: MemoryApiDeps;
   /**
    * API d'administration de l'archive « vie antérieure ». Absente ⇒
@@ -778,6 +781,31 @@ export function createApp(context: AppContext): RequestListener {
       return;
     }
 
+    // ⚠️ AVANT le bloc `/api/config` : `isConfigPath` réclame TOUT `/api/bots/**`.
+    // La mémoire PAR BOT (`/api/bots/<id>/memory…`) est servie par sa propre route
+    // (comme `/api/bots/<id>/consignes`) : elle doit donc être aiguillée d'abord,
+    // sinon elle tomberait en 404 générique de l'API de configuration.
+    if (memory && isMemoryPath(path)) {
+      void handleMemoryHttp(req, res, path, method, headOnly, memory).catch(
+        (error: unknown) => {
+          memory.logger.error("memory.request.failed", {
+            error: error instanceof Error ? error.message : String(error),
+            path,
+          });
+          if (!res.headersSent) {
+            writeResponse(
+              res,
+              { status: 500, body: { error: "internal_error" } },
+              headOnly,
+            );
+          } else {
+            res.end();
+          }
+        },
+      );
+      return;
+    }
+
     if (config && isConfigPath(path)) {
       void handleConfigHttp(req, res, path, method, headOnly, config).catch(
         (error: unknown) => {
@@ -916,27 +944,6 @@ export function createApp(context: AppContext): RequestListener {
       void handlePersonalityHttp(req, res, path, method, headOnly, personality).catch(
         (error: unknown) => {
           personality.logger.error("personality.request.failed", {
-            error: error instanceof Error ? error.message : String(error),
-            path,
-          });
-          if (!res.headersSent) {
-            writeResponse(
-              res,
-              { status: 500, body: { error: "internal_error" } },
-              headOnly,
-            );
-          } else {
-            res.end();
-          }
-        },
-      );
-      return;
-    }
-
-    if (memory && isMemoryPath(path)) {
-      void handleMemoryHttp(req, res, path, method, headOnly, memory).catch(
-        (error: unknown) => {
-          memory.logger.error("memory.request.failed", {
             error: error instanceof Error ? error.message : String(error),
             path,
           });

@@ -331,6 +331,13 @@
             tabindex="0"
             hidden
           >
+            <!-- MÉMOIRE DURABLE DU BOT : bloc du composant EXISTANT
+                 (`personality-panel.js` → `initMemoryPanel`), monté pour TOUT bot
+                 affiché avec SON identifiant. Ses routes sont
+                 `/api/bots/<id>/memory…` : les souvenirs affichés sont ceux de CE
+                 bot, jamais ceux de la pile. Aucun réglage ici (lecture seule +
+                 archivage récupérable). Le bloc de `/config` reste en place. -->
+            <div id="memory-root"></div>
             <div id="group-memoire" class="config-groups"></div>
           </section>
           <!-- ═══ PLATEFORMES ════════════════════════════════════════════════

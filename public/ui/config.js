@@ -41,7 +41,7 @@ import { createApprovalLayer } from './approval-window.js';
 import { initAgentsPanel } from './agents-panel.js';
 import { initImagesPanel } from './images-panel.js';
 import { initInstancePasswordPanel } from './instance-password-panel.js';
-import { initPersonalityPanel } from './personality-panel.js';
+import { initMemoryPanel, initPersonalityPanel } from './personality-panel.js';
 import { initConsignesPanel } from './consignes-panel.js';
 import { creerSectionAvatar } from './avatar.js';
 import { initSecretsPanel } from './secrets-panel.js';
@@ -288,6 +288,14 @@ const personalityRoot = document.getElementById("personality-root");
  * ⚠️ Aucune condition sur un bot particulier : la page est identique pour tous.
  */
 const consignesRoot = document.getElementById("consignes-root");
+/**
+ * Panneau « MÉMOIRE DURABLE » d'un bot (onglet « Mémoire » de SA page) — monté
+ * par id, POUR TOUT BOT AFFICHÉ, avec SON identifiant. ⚠️ C'est le MÊME
+ * composant que le bloc de `/config` (`personality-panel.js`), seul le préfixe
+ * des routes change : `/api/bots/<id>/memory…` — la mémoire affichée est CELLE
+ * DU BOT, jamais celle de la pile. Aucune condition sur un bot particulier.
+ */
+const memoryRoot = document.getElementById("memory-root");
 /** Ligne d'explication SOUS le titre (④ : où est allé ce qui a déménagé). */
 const pageLigneEl = document.getElementById("page-ligne");
 /** Bouton « + » d'ajout de bot (page Bot) : ouvre la modale de CRÉATION. */
@@ -2386,6 +2394,20 @@ void (async () => {
         HolafModal,
         botId: botDesConsignes,
         botNom: botCourant?.nom ?? botDesConsignes,
+      });
+    }
+    // MÉMOIRE DURABLE DU BOT AFFICHÉ (onglet « Mémoire »). ⚠️ MÊME composant que
+    // le bloc de `/config` (`creerBlocMemoire`), monté ici sur les routes du BOT
+    // (`/api/bots/<id>/memory…`) : on n'affiche jamais la mémoire de la pile en
+    // la faisant passer pour celle du bot. Sans bot résolu, rien n'est monté.
+    const botDeLaMemoire = PAGE_BOT ? (botCourant?.id ?? "") : "";
+    if (botDeLaMemoire !== "" && memoryRoot) {
+      initMemoryPanel({
+        root: memoryRoot,
+        HolafFetch,
+        HolafModal,
+        botId: botDeLaMemoire,
+        botNom: botCourant?.nom ?? botDeLaMemoire,
       });
     }
     // PANNEAU MCP (lot 2) : serveurs MCP et jetons de CE bot (onglet « MCP »).

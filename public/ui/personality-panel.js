@@ -34,6 +34,14 @@
  */
 
 const JSON_HEADERS = { accept: "application/json" };
+/** Préfixe historique de l'API mémoire : celle du bot de la PILE (`/config`). */
+const BASE_MEMOIRE_PILE = "/api/memory";
+/** Suffixes des routes mémoire, ajoutés au préfixe (`base`) du bot visé. */
+const ROUTE_RESET = "/reset";
+const ROUTE_ENTRY = "/entry/";
+const ROUTE_VERSIONS = "/versions/";
+const ROUTE_DOWNLOAD = "/download";
+const ROUTE_RESTORE = "/restore";
 const WRITE_HEADERS = { "content-type": "application/json", "x-yuki-config": "1" };
 
 /** Seuil d'alerte « proche de la borne » (90 % de la taille maximale). */
@@ -87,15 +95,17 @@ const BOOTSTRAP_HELP = [
  * Avertissement FRANC du bloc « Mémoire durable » : ce qui va se passer ET ce
  * qui ne sera PAS touché. Aucun style inline (CSP stricte).
  */
-const MEMORY_WARNING = [
-  "Réinitialiser la mémoire met DE CÔTÉ tous les souvenirs durables de Yuki (ce qu'elle a retenu de " +
-    "vos échanges). Le fichier de mémoire est ARCHIVÉ (renommé, horodaté) : rien n'est perdu et vous " +
-    "pouvez le restaurer à la main.",
-  "La mémoire repart ensuite VIDE (l'index de recherche est vidé et se reconstruit tout seul) ; les " +
-    "prochaines conversations produiront de nouveaux souvenirs.",
-  "Ne sont PAS touchés : la personnalité par défaut (personality.md et son historique) ni l'archive " +
-    "« vie antérieure ».",
-];
+function avertissementMemoire(cible) {
+  return [
+    `Réinitialiser la mémoire met DE CÔTÉ tous les souvenirs durables de ${cible} (ce qu'elle a retenu de ` +
+      "vos échanges). Le fichier de mémoire est ARCHIVÉ (renommé, horodaté) : rien n'est perdu et vous " +
+      "pouvez le restaurer à la main.",
+    "La mémoire repart ensuite VIDE (l'index de recherche est vidé et se reconstruit tout seul) ; les " +
+      "prochaines conversations produiront de nouveaux souvenirs.",
+    "Ne sont PAS touchés : la personnalité par défaut (personality.md et son historique) ni l'archive " +
+      "« vie antérieure ».",
+  ];
+}
 
 /**
  * Rappel VISIBLE de ce qu'est l'archive « vie antérieure » — pour ne pas la
@@ -137,7 +147,394 @@ const RULES_SUBTITLE = [
   " sur la personnalité et sur les consignes du bot.",
 ];
 
+/**
+ * BLOC « MÉMOIRE DURABLE » RÉUTILISABLE — monté par `initPersonalityPanel` sur
+ * `/config` (mémoire du bot de la PILE) ET par `initMemoryPanel` sur la page
+ * d'un bot (mémoire DU BOT affiché, `/api/bots/<id>/memory…`).
+ *
+ * ⚠️ UN SEUL composant : le second panneau ne réécrit rien. Seul le PRÉFIXE des
+ * appels change (`base`) ; les routes, les textes et les garde-fous sont les
+ * mêmes — un bot inconnu est refusé par le serveur (404 `bot_inconnu`).
+ * ⚠️ CSP stricte : aucun HTML brut, aucun style en ligne.
+ */
+export function creerBlocMemoire({ base, HolafFetch, HolafModal, botNom = "", onChange }) {
+  const cible = botNom === "" ? "Yuki" : botNom;
+  const state = {
+    // Mémoire durable (archivage récupérable) — chargée séparément.
+    memoryEntries: 0,
+    memoryArchiveDir: "",
+    memoryRecent: [],
+    memoryStatus: "",
+    memoryLoaded: false,
+    // Consolidation hebdomadaire (lot 29) : état, dernier rapport et VERSIONS.
+    memoryConsolidation: null,
+    memoryStatusEl: null,
+  };
+
+  /** Prévient le propriétaire (panneau ou page) qu'il doit redessiner. */
+  function signaler() {
+    if (typeof onChange === "function") onChange();
+  }
+
+  /** Charge l'état de la mémoire durable (nombre d'entrées + dossier + aperçu). */
+  async function loadMemory() {
+    try {
+      const body = await HolafFetch.get(base, { headers: JSON_HEADERS });
+      state.memoryEntries = typeof body?.entries === "number" ? body.entries : 0;
+      state.memoryArchiveDir = typeof body?.archiveDir === "string" ? body.archiveDir : "";
+      // Aperçu des souvenirs récents (données RÉELLES du store, jamais des fausses).
+      state.memoryRecent = Array.isArray(body?.recent) ? body.recent : [];
+      // Consolidation hebdomadaire : réglages effectifs, dernier rapport et
+      // versions archivées. Absente ⇒ la section « versions » n'est pas rendue.
+      state.memoryConsolidation =
+        body && typeof body.consolidation === "object" && body.consolidation !== null
+          ? body.consolidation
+          : null;
+      state.memoryLoaded = true;
+    } catch {
+      // La mémoire n'est pas disponible (porte non passée) : le bloc reste discret.
+      state.memoryArchiveDir = "";
+      state.memoryRecent = [];
+      state.memoryConsolidation = null;
+      state.memoryLoaded = false;
+    }
+    signaler();
+  }
+
+
+  /**
+   * Archive la mémoire durable et repart d'une mémoire vide.
+   * ⚠️ Confirmation explicite via HolafModal (jamais window.confirm) : libellé
+   * qui dit CE QUI sera archivé et OÙ, pas un simple « Êtes-vous sûr ? ».
+   */
+  async function resetMemory() {
+    const entries = state.memoryEntries;
+    const target = state.memoryArchiveDir || "le dossier d'archive de la mémoire (volume state)";
+    const confirmed = await HolafModal.confirm(
+      "Archiver puis réinitialiser la mémoire ?",
+      `${entries} souvenir(s) enregistré(s) seront déplacés (archivés) dans : ${target}. ` +
+        `La mémoire repartira ensuite VIDE. Ne sont PAS touchés : la personnalité de ${cible} ni ` +
+        "l'archive « vie antérieure ».",
+      { danger: true, confirmText: "Archiver et réinitialiser", cancelText: "Annuler" },
+    );
+    if (!confirmed) return;
+    state.memoryStatus = "Archivage…";
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+    try {
+      const body = await HolafFetch.post(base + ROUTE_RESET, {
+        headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-reset" },
+      });
+      if (body?.archived) {
+        state.memoryStatus =
+          `Mémoire archivée (${body.entries} souvenir(s)) dans ${body.archivePath}. ` +
+          "La mémoire est maintenant vide ; les prochains échanges produiront de nouveaux souvenirs.";
+      } else {
+        state.memoryStatus = apiMessage(null, body?.message ?? "Aucune mémoire à réinitialiser.");
+      }
+      await loadMemory();
+    } catch (error) {
+      state.memoryStatus = apiMessage(error, "Réinitialisation impossible.");
+    }
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+  }
+
+
+  /**
+   * Met un souvenir DE CÔTÉ (jamais un effacement définitif). Confirmation
+   * explicite via HolafModal : le libellé dit CE QUI sera retiré et OÙ il part.
+   */
+  async function setAsideMemory(entry) {
+    const confirmed = await HolafModal.confirm(
+      "Mettre ce souvenir de côté ?",
+      `« ${entry.text} » sera RETIRÉ de la mémoire active et COPIÉ dans le fichier de mise ` +
+        "de côté (memory-set-aside.jsonl, dans le dossier d'archive) : il reste RÉCUPÉRABLE à la " +
+        "main. Ce n'est PAS une suppression définitive.",
+      { danger: true, confirmText: "Mettre de côté", cancelText: "Annuler" },
+    );
+    if (!confirmed) return;
+    state.memoryStatus = "Mise de côté…";
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+    try {
+      const body = await HolafFetch.delete(
+        base + ROUTE_ENTRY + encodeURIComponent(entry.id),
+        { headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-set-aside" } },
+      );
+      state.memoryStatus = body?.message ?? "Souvenir mis de côté.";
+      await loadMemory();
+    } catch (error) {
+      state.memoryStatus = apiMessage(error, "Mise de côté impossible.");
+    }
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+  }
+
+
+  /** Date courte (`YYYY-MM-DD`) d'un souvenir, ou sa valeur brute si illisible. */
+  function memoryDateLabel(at) {
+    const value = String(at ?? "");
+    return /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : value;
+  }
+
+
+  /** Ligne d'aperçu d'un souvenir : date, catégorie, contenu, justification, action. */
+  function renderMemoryRow(entry) {
+    const row = h("li", { class: "personality-memory__item" });
+    const meta = h("div", { class: "personality-memory__meta" }, [
+      h("span", {
+        class: "personality-memory__date",
+        text: memoryDateLabel(entry.at),
+      }),
+      h("span", {
+        class: "badge personality-memory__cat",
+        text: String(entry.cat ?? "autre"),
+      }),
+    ]);
+    row.append(meta);
+    row.append(h("p", { class: "personality-memory__text", text: String(entry.text ?? "") }));
+    if (entry.why) {
+      row.append(
+        h("p", { class: "config-helper personality-memory__why", text: `Pourquoi : ${entry.why}` }),
+      );
+    }
+    const remove = h("button", {
+      class: "button button--danger button--small",
+      type: "button",
+      text: "Mettre de côté",
+    });
+    remove.addEventListener("click", () => void setAsideMemory(entry));
+    row.append(h("div", { class: "personality-memory__actions" }, [remove]));
+    return row;
+  }
+
+
+  /** Aperçu REPLIÉ des souvenirs récents (lecture seule + mise de côté). */
+  function renderMemoryRecent() {
+    const details = h("details", { class: "personality-memory__recent" }, [
+      h("summary", { text: `Souvenirs récents (${state.memoryRecent.length})` }),
+    ]);
+    details.append(
+      h("p", {
+        class: "config-helper",
+        text:
+          `Voici ce que ${cible} a retenu. Vous pouvez mettre un souvenir de côté : il est ` +
+          "COPIÉ dans le fichier de mise de côté puis retiré de la mémoire active (récupérable).",
+      }),
+    );
+    const list = h("ul", { class: "personality-memory__list" });
+    for (const entry of state.memoryRecent) list.append(renderMemoryRow(entry));
+    details.append(list);
+    return details;
+  }
+
+
+  /** Date lisible d'une version : `AAAA-MM-JJ HH:MM` (fuseau de la planification). */
+  function versionDateLabel(version) {
+    const nom = String(version?.nom ?? "");
+    const match = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})/.exec(nom);
+    return match ? `${match[1]} ${match[2]}:${match[3]}` : nom;
+  }
+
+
+  /**
+   * RESTAURE une version de la mémoire (amendement ②).
+   * ⚠️ Confirmation via HolafModal : le libellé dit CE QUI sera remplacé et ce
+   * qui ne l'est PAS. La restauration est atomique côté serveur et reconstruit
+   * l'index de recherche.
+   */
+  async function restaurerVersion(version) {
+    const quand = versionDateLabel(version);
+    const confirmed = await HolafModal.confirm(
+      "Restaurer cette version de la mémoire ?",
+      `La mémoire ACTUELLE sera remplacée par son état du ${quand} ` +
+        `(${version?.entreesAvant ?? "?"} souvenir(s)). L'index de recherche sera reconstruit. ` +
+        "Ce n'est PAS une suppression : l'état actuel reste archivé dans une version.",
+      { danger: true, confirmText: "Restaurer cette version", cancelText: "Annuler" },
+    );
+    if (!confirmed) return;
+    state.memoryStatus = "Restauration…";
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+    try {
+      const body = await HolafFetch.post(
+        base + ROUTE_VERSIONS + encodeURIComponent(String(version?.nom ?? "")) + ROUTE_RESTORE,
+        { headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-version-restore" } },
+      );
+      state.memoryStatus = body?.message ?? "Mémoire restaurée.";
+      await loadMemory();
+    } catch (error) {
+      state.memoryStatus = apiMessage(error, "Restauration impossible.");
+    }
+    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
+  }
+
+
+  /** Résumé lisible d'un rapport de consolidation (mesures comprises). */
+  function renderMemoryReport(rapport) {
+    const details = h("details", { class: "personality-memory__report" }, [
+      h("summary", { text: "Dernière passe de consolidation" }),
+    ]);
+    const quand = String(rapport?.at ?? "");
+    const lignes = [
+      `Passe du ${quand || "?"}${rapport?.version ? ` (version ${rapport.version})` : ""}.`,
+      `${rapport?.entrees ?? 0} entrée(s), ${rapport?.caracteres ?? 0} caractère(s).`,
+      `Tokens estimés : ${rapport?.tokensEstimes ?? 0} (${rapport?.mesure?.hypothese ?? "hypothèse inconnue"}).`,
+      `Contexte du modèle lourd : ${rapport?.contexteModele ?? 0} tokens ; budget retenu : ${rapport?.budgetTokens ?? 0}.`,
+      `${rapport?.lots ?? 0} lot(s), ${rapport?.pourcentContexte ?? 0} % du contexte utilisé.`,
+      `Entrées non examinées (plafond de sécurité) : ${rapport?.nonExaminees ?? 0}.`,
+      `Résultat : ${rapport?.entreesAvant ?? 0} → ${rapport?.entreesApres ?? 0} entrée(s), ` +
+        `${rapport?.operations ?? 0} opération(s) appliquée(s), ${rapport?.signalements ?? 0} signalement(s).`,
+    ];
+    if (rapport?.refus) {
+      lignes.push(`⚠️ Passe REFUSÉE (aucune modification) : ${rapport.refus}`);
+    }
+    const liste = h("ul", { class: "personality-help" });
+    for (const ligne of lignes) liste.append(h("li", { text: ligne }));
+    details.append(liste);
+    return details;
+  }
+
+
+  /**
+   * Bloc « Versions de la mémoire » (amendement ②) : liste des archives de la
+   * consolidation hebdomadaire, avec TÉLÉCHARGEMENT et RESTAURATION.
+   * Aucun style inline, aucune écriture de HTML brut (CSP stricte).
+   */
+  function renderMemoryVersions() {
+    const consolidation = state.memoryConsolidation;
+    if (!consolidation) return null;
+    const versions = Array.isArray(consolidation.versions) ? consolidation.versions : [];
+    const block = h("section", { class: "personality-memory__versions" });
+    block.append(
+      h("h4", { class: "personality-memory__versions-title", text: "Versions de la mémoire" }),
+    );
+    block.append(
+      h("p", {
+        class: "config-helper",
+        text:
+          "Chaque passe de consolidation archive l'état d'AVANT dans un dossier daté " +
+          `(${consolidation.archiveDir || "memory-archive/consolidation"}). Vous pouvez la ` +
+          "TÉLÉCHARGER (fichier memory.jsonl) ou RESTAURER cet état : rien n'est perdu.",
+      }),
+    );
+    const prochain = consolidation.prochainPassage
+      ? `Prochaine passe : ${String(consolidation.prochainPassage)} (${consolidation.fuseau}, ${consolidation.cron}).`
+      : `Aucune passe armée pour l'instant (${consolidation.fuseau}, ${consolidation.cron}).`;
+    block.append(h("p", { class: "config-helper", text: prochain }));
+    if (consolidation.dernierRapport) {
+      block.append(renderMemoryReport(consolidation.dernierRapport));
+    }
+    if (versions.length === 0) {
+      block.append(
+        h("p", {
+          class: "config-helper personality-memory__versions-empty",
+          text: "Aucune passe archivée pour l'instant : la première version apparaîtra après la prochaine consolidation.",
+        }),
+      );
+      return block;
+    }
+    const liste = h("ul", { class: "personality-memory__versions-list" });
+    for (const version of versions) {
+      const row = h("li", { class: "personality-memory__versions-item" });
+      row.append(
+        h("span", { class: "personality-memory__versions-date", text: versionDateLabel(version) }),
+      );
+      row.append(
+        h("span", {
+          class: "config-helper",
+          text:
+            `${version?.entreesAvant ?? 0} → ${version?.entreesApres ?? 0} entrée(s), ` +
+            `${version?.operations ?? 0} opération(s)`,
+        }),
+      );
+      const lien = h("a", {
+        class: "button button--ghost button--small",
+        href: base + ROUTE_VERSIONS + encodeURIComponent(String(version?.nom ?? "")) + ROUTE_DOWNLOAD,
+        download: `memoire-${String(version?.nom ?? "version")}.jsonl`,
+        text: "Télécharger",
+      });
+      const restore = h("button", {
+        class: "button button--danger button--small",
+        type: "button",
+        text: "Restaurer",
+      });
+      restore.addEventListener("click", () => void restaurerVersion(version));
+      row.append(h("div", { class: "personality-memory__actions" }, [lien, restore]));
+      liste.append(row);
+    }
+    block.append(liste);
+    return block;
+  }
+
+
+  /**
+   * Bloc « Mémoire durable », VISUELLEMENT DISTINCT du formulaire de personnalité
+   * (encadré dédié, bouton de danger) : on ne veut pas cliquer dessus par erreur.
+   * Aucun style inline (CSP stricte).
+   */
+  function renderMemoryBlock() {
+    const block = h("section", { class: "personality-memory" });
+    block.append(
+      h("h3", { class: "personality-memory__title", text: "Mémoire durable" }),
+    );
+    const warning = h("ul", { class: "personality-help personality-memory__warning" });
+    for (const line of avertissementMemoire(cible)) warning.append(h("li", { text: line }));
+    block.append(warning);
+
+    if (state.memoryLoaded) {
+      block.append(
+        h("p", {
+          class: "config-helper",
+          text:
+            state.memoryEntries === 0
+              ? "Aucune mémoire à réinitialiser pour l'instant."
+              : `${state.memoryEntries} souvenir(s) actuellement en mémoire.`,
+        }),
+      );
+      if (state.memoryArchiveDir) {
+        block.append(
+          h("p", { class: "config-helper personality-memory__path" }, [
+            h("span", { text: "Dossier d'archive : " }),
+            h("code", { text: state.memoryArchiveDir }),
+          ]),
+        );
+      }
+      if (state.memoryRecent.length > 0) {
+        block.append(renderMemoryRecent());
+      }
+    }
+
+    const button = h("button", {
+      class: "button button--danger",
+      type: "button",
+      text: "Réinitialiser la mémoire",
+    });
+    button.addEventListener("click", () => void resetMemory());
+    // Mémoire déjà vide ⇒ aucune archive vide créée : le bouton est désactivé.
+    if (state.memoryLoaded && state.memoryEntries === 0) {
+      button.disabled = true;
+    }
+
+    const actions = h("div", { class: "config-actions" }, [button]);
+    state.memoryStatusEl = h("span", { class: "config-save-status", role: "status" });
+    state.memoryStatusEl.textContent = state.memoryStatus;
+    actions.append(state.memoryStatusEl);
+    block.append(actions);
+    const versions = renderMemoryVersions();
+    if (versions) block.append(versions);
+    return block;
+  }
+
+
+  return { state, load: loadMemory, render: renderMemoryBlock };
+}
+
 export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
+  // Mémoire durable du bot de la PILE (`/api/memory`) : le MÊME bloc que sur la
+  // page d'un bot, seul le préfixe des routes diffère.
+  const memoire = creerBlocMemoire({
+    base: BASE_MEMOIRE_PILE,
+    HolafFetch,
+    HolafModal,
+    onChange: () => render(),
+  });
   const state = {
     text: "",
     chars: 0,
@@ -147,14 +544,6 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
     error: "",
     status: "",
     loaded: false,
-    // Mémoire durable (archivage récupérable) — chargé séparément.
-    memoryEntries: 0,
-    memoryArchiveDir: "",
-    memoryRecent: [],
-    memoryStatus: "",
-    memoryLoaded: false,
-    // Consolidation hebdomadaire (lot 29) : état, dernier rapport et VERSIONS.
-    memoryConsolidation: null,
     // Règles communes (éditées UNIQUEMENT par l'utilisateur) — séparées.
     rules: {
       text: "",
@@ -205,30 +594,6 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
     render();
   }
 
-  /** Charge l'état de la mémoire durable (nombre d'entrées + dossier + aperçu). */
-  async function loadMemory() {
-    try {
-      const body = await HolafFetch.get("/api/memory", { headers: JSON_HEADERS });
-      state.memoryEntries = typeof body?.entries === "number" ? body.entries : 0;
-      state.memoryArchiveDir = typeof body?.archiveDir === "string" ? body.archiveDir : "";
-      // Aperçu des souvenirs récents (données RÉELLES du store, jamais des fausses).
-      state.memoryRecent = Array.isArray(body?.recent) ? body.recent : [];
-      // Consolidation hebdomadaire : réglages effectifs, dernier rapport et
-      // versions archivées. Absente ⇒ la section « versions » n'est pas rendue.
-      state.memoryConsolidation =
-        body && typeof body.consolidation === "object" && body.consolidation !== null
-          ? body.consolidation
-          : null;
-      state.memoryLoaded = true;
-    } catch {
-      // La mémoire n'est pas disponible (porte non passée) : le bloc reste discret.
-      state.memoryArchiveDir = "";
-      state.memoryRecent = [];
-      state.memoryConsolidation = null;
-      state.memoryLoaded = false;
-    }
-    render();
-  }
 
   /** Charge l'archive « vie antérieure » (synthèse + liste). */
   async function loadHeritage() {
@@ -497,41 +862,6 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
     }
   }
 
-  /**
-   * Archive la mémoire durable et repart d'une mémoire vide.
-   * ⚠️ Confirmation explicite via HolafModal (jamais window.confirm) : libellé
-   * qui dit CE QUI sera archivé et OÙ, pas un simple « Êtes-vous sûr ? ».
-   */
-  async function resetMemory() {
-    const entries = state.memoryEntries;
-    const target = state.memoryArchiveDir || "le dossier d'archive de la mémoire (volume state)";
-    const confirmed = await HolafModal.confirm(
-      "Archiver puis réinitialiser la mémoire ?",
-      `${entries} souvenir(s) enregistré(s) seront déplacés (archivés) dans : ${target}. ` +
-        "La mémoire repartira ensuite VIDE. Ne sont PAS touchés : la personnalité de Yuki ni " +
-        "l'archive « vie antérieure ».",
-      { danger: true, confirmText: "Archiver et réinitialiser", cancelText: "Annuler" },
-    );
-    if (!confirmed) return;
-    state.memoryStatus = "Archivage…";
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-    try {
-      const body = await HolafFetch.post("/api/memory/reset", {
-        headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-reset" },
-      });
-      if (body?.archived) {
-        state.memoryStatus =
-          `Mémoire archivée (${body.entries} souvenir(s)) dans ${body.archivePath}. ` +
-          "La mémoire est maintenant vide ; les prochains échanges produiront de nouveaux souvenirs.";
-      } else {
-        state.memoryStatus = apiMessage(null, body?.message ?? "Aucune mémoire à réinitialiser.");
-      }
-      await loadMemory();
-    } catch (error) {
-      state.memoryStatus = apiMessage(error, "Réinitialisation impossible.");
-    }
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-  }
 
   function renderHistory() {
     const details = h("details", { class: "personality-history" }, [
@@ -682,280 +1012,14 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
     return block;
   }
 
-  /**
-   * Met un souvenir DE CÔTÉ (jamais un effacement définitif). Confirmation
-   * explicite via HolafModal : le libellé dit CE QUI sera retiré et OÙ il part.
-   */
-  async function setAsideMemory(entry) {
-    const confirmed = await HolafModal.confirm(
-      "Mettre ce souvenir de côté ?",
-      `« ${entry.text} » sera RETIRÉ de la mémoire active et COPIÉ dans le fichier de mise ` +
-        "de côté (memory-set-aside.jsonl, dans le dossier d'archive) : il reste RÉCUPÉRABLE à la " +
-        "main. Ce n'est PAS une suppression définitive.",
-      { danger: true, confirmText: "Mettre de côté", cancelText: "Annuler" },
-    );
-    if (!confirmed) return;
-    state.memoryStatus = "Mise de côté…";
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-    try {
-      const body = await HolafFetch.delete(
-        "/api/memory/entry/" + encodeURIComponent(entry.id),
-        { headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-set-aside" } },
-      );
-      state.memoryStatus = body?.message ?? "Souvenir mis de côté.";
-      await loadMemory();
-    } catch (error) {
-      state.memoryStatus = apiMessage(error, "Mise de côté impossible.");
-    }
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-  }
 
-  /** Date courte (`YYYY-MM-DD`) d'un souvenir, ou sa valeur brute si illisible. */
-  function memoryDateLabel(at) {
-    const value = String(at ?? "");
-    return /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : value;
-  }
 
-  /** Ligne d'aperçu d'un souvenir : date, catégorie, contenu, justification, action. */
-  function renderMemoryRow(entry) {
-    const row = h("li", { class: "personality-memory__item" });
-    const meta = h("div", { class: "personality-memory__meta" }, [
-      h("span", {
-        class: "personality-memory__date",
-        text: memoryDateLabel(entry.at),
-      }),
-      h("span", {
-        class: "badge personality-memory__cat",
-        text: String(entry.cat ?? "autre"),
-      }),
-    ]);
-    row.append(meta);
-    row.append(h("p", { class: "personality-memory__text", text: String(entry.text ?? "") }));
-    if (entry.why) {
-      row.append(
-        h("p", { class: "config-helper personality-memory__why", text: `Pourquoi : ${entry.why}` }),
-      );
-    }
-    const remove = h("button", {
-      class: "button button--danger button--small",
-      type: "button",
-      text: "Mettre de côté",
-    });
-    remove.addEventListener("click", () => void setAsideMemory(entry));
-    row.append(h("div", { class: "personality-memory__actions" }, [remove]));
-    return row;
-  }
 
-  /** Aperçu REPLIÉ des souvenirs récents (lecture seule + mise de côté). */
-  function renderMemoryRecent() {
-    const details = h("details", { class: "personality-memory__recent" }, [
-      h("summary", { text: `Souvenirs récents (${state.memoryRecent.length})` }),
-    ]);
-    details.append(
-      h("p", {
-        class: "config-helper",
-        text:
-          "Voici ce que Yuki a retenu. Vous pouvez mettre un souvenir de côté : il est " +
-          "COPIÉ dans le fichier de mise de côté puis retiré de la mémoire active (récupérable).",
-      }),
-    );
-    const list = h("ul", { class: "personality-memory__list" });
-    for (const entry of state.memoryRecent) list.append(renderMemoryRow(entry));
-    details.append(list);
-    return details;
-  }
 
-  /** Date lisible d'une version : `AAAA-MM-JJ HH:MM` (fuseau de la planification). */
-  function versionDateLabel(version) {
-    const nom = String(version?.nom ?? "");
-    const match = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})/.exec(nom);
-    return match ? `${match[1]} ${match[2]}:${match[3]}` : nom;
-  }
 
-  /**
-   * RESTAURE une version de la mémoire (amendement ②).
-   * ⚠️ Confirmation via HolafModal : le libellé dit CE QUI sera remplacé et ce
-   * qui ne l'est PAS. La restauration est atomique côté serveur et reconstruit
-   * l'index de recherche.
-   */
-  async function restaurerVersion(version) {
-    const quand = versionDateLabel(version);
-    const confirmed = await HolafModal.confirm(
-      "Restaurer cette version de la mémoire ?",
-      `La mémoire ACTUELLE sera remplacée par son état du ${quand} ` +
-        `(${version?.entreesAvant ?? "?"} souvenir(s)). L'index de recherche sera reconstruit. ` +
-        "Ce n'est PAS une suppression : l'état actuel reste archivé dans une version.",
-      { danger: true, confirmText: "Restaurer cette version", cancelText: "Annuler" },
-    );
-    if (!confirmed) return;
-    state.memoryStatus = "Restauration…";
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-    try {
-      const body = await HolafFetch.post(
-        "/api/memory/versions/" + encodeURIComponent(String(version?.nom ?? "")) + "/restore",
-        { headers: { ...WRITE_HEADERS, "x-yuki-config-flow": "memory-version-restore" } },
-      );
-      state.memoryStatus = body?.message ?? "Mémoire restaurée.";
-      await loadMemory();
-    } catch (error) {
-      state.memoryStatus = apiMessage(error, "Restauration impossible.");
-    }
-    if (state.memoryStatusEl) state.memoryStatusEl.textContent = state.memoryStatus;
-  }
 
-  /** Résumé lisible d'un rapport de consolidation (mesures comprises). */
-  function renderMemoryReport(rapport) {
-    const details = h("details", { class: "personality-memory__report" }, [
-      h("summary", { text: "Dernière passe de consolidation" }),
-    ]);
-    const quand = String(rapport?.at ?? "");
-    const lignes = [
-      `Passe du ${quand || "?"}${rapport?.version ? ` (version ${rapport.version})` : ""}.`,
-      `${rapport?.entrees ?? 0} entrée(s), ${rapport?.caracteres ?? 0} caractère(s).`,
-      `Tokens estimés : ${rapport?.tokensEstimes ?? 0} (${rapport?.mesure?.hypothese ?? "hypothèse inconnue"}).`,
-      `Contexte du modèle lourd : ${rapport?.contexteModele ?? 0} tokens ; budget retenu : ${rapport?.budgetTokens ?? 0}.`,
-      `${rapport?.lots ?? 0} lot(s), ${rapport?.pourcentContexte ?? 0} % du contexte utilisé.`,
-      `Entrées non examinées (plafond de sécurité) : ${rapport?.nonExaminees ?? 0}.`,
-      `Résultat : ${rapport?.entreesAvant ?? 0} → ${rapport?.entreesApres ?? 0} entrée(s), ` +
-        `${rapport?.operations ?? 0} opération(s) appliquée(s), ${rapport?.signalements ?? 0} signalement(s).`,
-    ];
-    if (rapport?.refus) {
-      lignes.push(`⚠️ Passe REFUSÉE (aucune modification) : ${rapport.refus}`);
-    }
-    const liste = h("ul", { class: "personality-help" });
-    for (const ligne of lignes) liste.append(h("li", { text: ligne }));
-    details.append(liste);
-    return details;
-  }
 
-  /**
-   * Bloc « Versions de la mémoire » (amendement ②) : liste des archives de la
-   * consolidation hebdomadaire, avec TÉLÉCHARGEMENT et RESTAURATION.
-   * Aucun style inline, aucune écriture de HTML brut (CSP stricte).
-   */
-  function renderMemoryVersions() {
-    const consolidation = state.memoryConsolidation;
-    if (!consolidation) return null;
-    const versions = Array.isArray(consolidation.versions) ? consolidation.versions : [];
-    const block = h("section", { class: "personality-memory__versions" });
-    block.append(
-      h("h4", { class: "personality-memory__versions-title", text: "Versions de la mémoire" }),
-    );
-    block.append(
-      h("p", {
-        class: "config-helper",
-        text:
-          "Chaque passe de consolidation archive l'état d'AVANT dans un dossier daté " +
-          `(${consolidation.archiveDir || "memory-archive/consolidation"}). Vous pouvez la ` +
-          "TÉLÉCHARGER (fichier memory.jsonl) ou RESTAURER cet état : rien n'est perdu.",
-      }),
-    );
-    const prochain = consolidation.prochainPassage
-      ? `Prochaine passe : ${String(consolidation.prochainPassage)} (${consolidation.fuseau}, ${consolidation.cron}).`
-      : `Aucune passe armée pour l'instant (${consolidation.fuseau}, ${consolidation.cron}).`;
-    block.append(h("p", { class: "config-helper", text: prochain }));
-    if (consolidation.dernierRapport) {
-      block.append(renderMemoryReport(consolidation.dernierRapport));
-    }
-    if (versions.length === 0) {
-      block.append(
-        h("p", {
-          class: "config-helper personality-memory__versions-empty",
-          text: "Aucune passe archivée pour l'instant : la première version apparaîtra après la prochaine consolidation.",
-        }),
-      );
-      return block;
-    }
-    const liste = h("ul", { class: "personality-memory__versions-list" });
-    for (const version of versions) {
-      const row = h("li", { class: "personality-memory__versions-item" });
-      row.append(
-        h("span", { class: "personality-memory__versions-date", text: versionDateLabel(version) }),
-      );
-      row.append(
-        h("span", {
-          class: "config-helper",
-          text:
-            `${version?.entreesAvant ?? 0} → ${version?.entreesApres ?? 0} entrée(s), ` +
-            `${version?.operations ?? 0} opération(s)`,
-        }),
-      );
-      const lien = h("a", {
-        class: "button button--ghost button--small",
-        href: "/api/memory/versions/" + encodeURIComponent(String(version?.nom ?? "")) + "/download",
-        download: `memoire-${String(version?.nom ?? "version")}.jsonl`,
-        text: "Télécharger",
-      });
-      const restore = h("button", {
-        class: "button button--danger button--small",
-        type: "button",
-        text: "Restaurer",
-      });
-      restore.addEventListener("click", () => void restaurerVersion(version));
-      row.append(h("div", { class: "personality-memory__actions" }, [lien, restore]));
-      liste.append(row);
-    }
-    block.append(liste);
-    return block;
-  }
 
-  /**
-   * Bloc « Mémoire durable », VISUELLEMENT DISTINCT du formulaire de personnalité
-   * (encadré dédié, bouton de danger) : on ne veut pas cliquer dessus par erreur.
-   * Aucun style inline (CSP stricte).
-   */
-  function renderMemoryBlock() {
-    const block = h("section", { class: "personality-memory" });
-    block.append(
-      h("h3", { class: "personality-memory__title", text: "Mémoire durable" }),
-    );
-    const warning = h("ul", { class: "personality-help personality-memory__warning" });
-    for (const line of MEMORY_WARNING) warning.append(h("li", { text: line }));
-    block.append(warning);
-
-    if (state.memoryLoaded) {
-      block.append(
-        h("p", {
-          class: "config-helper",
-          text:
-            state.memoryEntries === 0
-              ? "Aucune mémoire à réinitialiser pour l'instant."
-              : `${state.memoryEntries} souvenir(s) actuellement en mémoire.`,
-        }),
-      );
-      if (state.memoryArchiveDir) {
-        block.append(
-          h("p", { class: "config-helper personality-memory__path" }, [
-            h("span", { text: "Dossier d'archive : " }),
-            h("code", { text: state.memoryArchiveDir }),
-          ]),
-        );
-      }
-      if (state.memoryRecent.length > 0) {
-        block.append(renderMemoryRecent());
-      }
-    }
-
-    const button = h("button", {
-      class: "button button--danger",
-      type: "button",
-      text: "Réinitialiser la mémoire",
-    });
-    button.addEventListener("click", () => void resetMemory());
-    // Mémoire déjà vide ⇒ aucune archive vide créée : le bouton est désactivé.
-    if (state.memoryLoaded && state.memoryEntries === 0) {
-      button.disabled = true;
-    }
-
-    const actions = h("div", { class: "config-actions" }, [button]);
-    state.memoryStatusEl = h("span", { class: "config-save-status", role: "status" });
-    state.memoryStatusEl.textContent = state.memoryStatus;
-    actions.append(state.memoryStatusEl);
-    block.append(actions);
-    const versions = renderMemoryVersions();
-    if (versions) block.append(versions);
-    return block;
-  }
 
   /** Ligne d'une entrée d'archive : titre, catégorie, date + actions. */
   function renderHeritageRow(entry) {
@@ -1195,7 +1259,7 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
     actions.append(state.statusEl);
 
     wrap.append(textarea, actions, renderHistory());
-    wrap.append(renderMemoryBlock());
+    wrap.append(memoire.render());
     wrap.append(renderHeritageSection());
 
     if (state.truncated) {
@@ -1217,8 +1281,45 @@ export function initPersonalityPanel({ root, HolafFetch, HolafModal }) {
 
   render();
   void load();
-  void loadMemory();
+  void memoire.load();
   void loadHeritage();
   void loadRules();
   return { refresh: load };
+}
+
+/**
+ * PANNEAU « MÉMOIRE DURABLE » D'UN BOT — monté dans l'onglet « Mémoire » de
+ * `/bots?b=<id>`.
+ *
+ * ⚠️ C'est le MÊME composant que le bloc de `/config` (`creerBlocMemoire`) : seul
+ * le préfixe des routes change (`/api/bots/<id>/memory`). La mémoire affichée est
+ * donc CELLE DU BOT, jamais celle de la pile — et un identifiant inconnu est un
+ * refus du serveur (404 `bot_inconnu`), jamais un repli silencieux.
+ * ⚠️ Aucun réglage nouveau : c'est de la LECTURE (plus l'archivage récupérable et
+ * la mise de côté, déjà proposés sur `/config`).
+ * ⚠️ Sans identifiant de bot, rien n'est monté : on n'affiche jamais la mémoire
+ * d'un autre en laissant croire qu'elle est à lui.
+ */
+export function initMemoryPanel({ root, HolafFetch, HolafModal, botId, botNom = "" }) {
+  const identifiant = String(botId ?? "").trim();
+  if (identifiant === "" || !root) return { refresh: async () => undefined };
+  const bloc = creerBlocMemoire({
+    base: "/api/bots/" + encodeURIComponent(identifiant) + "/memory",
+    HolafFetch,
+    HolafModal,
+    botNom: typeof botNom === "string" && botNom !== "" ? botNom : identifiant,
+    onChange: () => dessiner(),
+  });
+  function dessiner() {
+    root.textContent = "";
+    root.append(bloc.render());
+  }
+  dessiner();
+  void bloc.load();
+  return {
+    refresh: async () => {
+      await bloc.load();
+      dessiner();
+    },
+  };
 }

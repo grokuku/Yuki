@@ -62,7 +62,15 @@ describe("bloc « Versions de la mémoire » (panneau Personnalité)", () => {
   const source = fichier("personality-panel.js");
 
   it("liste les versions, les télécharge et les restaure", () => {
-    expect(source).toContain("/api/memory/versions/");
+    // ⚠️ GARDE MODIFIÉE (mémoire PAR BOT) : le bloc « Mémoire durable » est devenu
+    // le composant réutilisable `creerBlocMemoire`, dont le PRÉFIXE d'API est
+    // paramétré — `BASE_MEMOIRE_PILE = "/api/memory"` pour `/config`,
+    // `/api/bots/<id>/memory` pour la page d'un bot. Les suffixes de route sont
+    // inchangés (constantes ci-dessous), donc rien n'est perdu en route.
+    expect(source).toContain('const BASE_MEMOIRE_PILE = "/api/memory"');
+    expect(source).toContain('const ROUTE_VERSIONS = "/versions/"');
+    expect(source).toContain('const ROUTE_DOWNLOAD = "/download"');
+    expect(source).toContain('const ROUTE_RESTORE = "/restore"');
     expect(source).toContain("/download");
     expect(source).toContain("/restore");
     expect(source).toContain("Télécharger");
